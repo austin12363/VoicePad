@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimal tactile waveform bars + record dot within the 66dp safe zone -->
+    <path
+        android:pathData="M34,47 L34,61"
+        android:strokeColor="#F9F7F2"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.5" />
+    <path
+        android:pathData="M44,38 L44,70"
+        android:strokeColor="#F9F7F2"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.5" />
+    <path
+        android:pathData="M54,33 L54,75"
+        android:strokeColor="#F9F7F2"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.5" />
+    <path
+        android:pathData="M64,43 L64,65"
+        android:strokeColor="#F9F7F2"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.5" />
+    <path
+        android:fillColor="#F9F7F2"
+        android:pathData="M70.5,54 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0 z" />
+</vector>

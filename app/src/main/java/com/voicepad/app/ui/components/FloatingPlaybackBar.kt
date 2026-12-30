@@ -1,0 +1,216 @@
+package com.voicepad.app.ui.components
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.voicepad.app.ui.theme.VoicePadTabularStyles
+import com.voicepad.app.util.formatDuration
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/**
+ * Floating tonal playback dock with tactile play/pause, drag-safe scrubber slider,
+ * tabular timestamp readout, and hairline speed cycle pill.
+ */
+@Composable
+fun FloatingPlaybackBar(
+    isPlaying: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    playbackSpeed: Float,
+    onTogglePlayPause: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onCycleSpeed: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val safeDurationMs = durationMs.coerceAtLeast(0L)
+    val clampedPositionMs = positionMs.coerceIn(0L, safeDurationMs)
+
+    var isDragging by remember { mutableStateOf(false) }
+    var dragPositionFloat by remember { mutableFloatStateOf(0f) }
+
+    val sliderMax = safeDurationMs.toFloat().coerceAtLeast(1f)
+    val sliderValue = if (isDragging) {
+        dragPositionFloat.coerceIn(0f, sliderMax)
+    } else {
+        clampedPositionMs.toFloat().coerceIn(0f, sliderMax)
+    }
+    val displayedPositionMs = if (isDragging) dragPositionFloat.toLong() else clampedPositionMs
+
+    val buttonContainer by animateColorAsState(
+        targetValue = when {
+            !enabled -> MaterialTheme.colorScheme.surfaceContainerHighest
+            isPlaying -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.surfaceContainerHighest
+        },
+        animationSpec = tween(durationMillis = 180),
+        label = "playback_btn_fill",
+    )
+    val buttonContent by animateColorAsState(
+        targetValue = when {
+            !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+            isPlaying -> MaterialTheme.colorScheme.onPrimary
+            else -> MaterialTheme.colorScheme.onSurface
+        },
+        animationSpec = tween(durationMillis = 180),
+        label = "playback_btn_icon",
+    )
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(28.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                onClick = onTogglePlayPause,
+                enabled = enabled,
+                modifier = Modifier.size(44.dp),
+                shape = CircleShape,
+                color = buttonContainer,
+                border = if (!isPlaying && enabled) {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                } else {
+                    null
+                },
+                shadowElevation = 0.dp,
+                tonalElevation = 0.dp,
+            ) {
+                AnimatedContent(
+                    targetState = isPlaying,
+                    transitionSpec = {
+                        (fadeIn(tween(120)) + scaleIn(initialScale = 0.8f, animationSpec = spring(dampingRatio = 0.72f)))
+                            .togetherWith(fadeOut(tween(100)) + scaleOut(targetScale = 0.8f))
+                    },
+                    contentAlignment = Alignment.Center,
+                    label = "playback_icon_anim",
+                ) { playing ->
+                    Icon(
+                        imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (playing) "Pause playback" else "Play recording",
+                        tint = buttonContent,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Slider(
+                    value = sliderValue,
+                    onValueChange = { next ->
+                        isDragging = true
+                        dragPositionFloat = next
+                    },
+                    onValueChangeFinished = {
+                        val targetMs = dragPositionFloat.toLong().coerceIn(0L, safeDurationMs)
+                        isDragging = false
+                        onSeekTo(targetMs)
+                    },
+                    valueRange = 0f..sliderMax,
+                    enabled = enabled && safeDurationMs > 0L,
+                    colors = SliderDefaults.colors(
+                        thumbColor = MaterialTheme.colorScheme.primary,
+                        activeTrackColor = MaterialTheme.colorScheme.primary,
+                        inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(28.dp),
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "${formatDuration(displayedPositionMs)} / ${formatDuration(safeDurationMs)}",
+                        style = VoicePadTabularStyles.scrubberTime,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            Surface(
+                onClick = onCycleSpeed,
+                enabled = enabled,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shadowElevation = 0.dp,
+                tonalElevation = 0.dp,
+            ) {
+                Text(
+                    text = formatPlaybackSpeed(playbackSpeed),
+                    style = VoicePadTabularStyles.monoBadge,
+                    color = if (enabled) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    },
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                )
+            }
+        }
+    }
+}
+
+private fun formatPlaybackSpeed(speed: Float): String {
+    val hundredths = (speed * 100f).roundToInt()
+    val label = if (hundredths % 10 != 0) {
+        String.format(Locale.US, "%.2f", speed)
+    } else {
+        String.format(Locale.US, "%.1f", speed)
+    }
+    return "${label}×"
+}

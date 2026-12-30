@@ -1,0 +1,41 @@
+# sherpa-onnx JNI classes, methods, fields, and native entry points
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    native <methods>;
+}
+
+# kotlinx.serialization generated serializers and runtime metadata
+-keepattributes *Annotation*, InnerClasses
+-dontnote kotlinx.serialization.AnnotationsKt
+-keepclassmembers class kotlinx.serialization.json.** {
+    *** Companion;
+}
+-keepclasseswithmembers class kotlinx.serialization.json.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class com.voicepad.app.**$$serializer { *; }
+-keepclassmembers class com.voicepad.app.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.voicepad.app.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-if @kotlinx.serialization.Serializable class **
+-keepclassmembers class <1> {
+    static <1>$Companion Companion;
+}
+-if @kotlinx.serialization.Serializable class ** {
+    static **$* *;
+}
+-keepclassmembers class <2>$<3> {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# Room entities, DAOs, and database classes
+-keep class com.voicepad.app.data.db.** { *; }
+-keep class * extends androidx.room.RoomDatabase
+-dontwarn androidx.room.paging.**
+
+# Application and foreground recording service
+-keep class com.voicepad.app.VoicePadApplication { *; }
+-keep class com.voicepad.app.audio.AudioRecorderService { *; }

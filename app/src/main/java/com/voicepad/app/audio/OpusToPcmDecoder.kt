@@ -1,0 +1,274 @@
+package com.voicepad.app.audio
+
+import android.media.AudioFormat
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import java.io.File
+import java.io.IOException
+import java.nio.ByteOrder
+
+data class DecodedPcm(
+    val samples: FloatArray,
+    val sampleRate: Int,
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is DecodedPcm) return false
+        return sampleRate == other.sampleRate && samples.contentEquals(other.samples)
+    }
+
+    override fun hashCode(): Int {
+        var result = samples.contentHashCode()
+        result = 31 * result + sampleRate
+        return result
+    }
+}
+
+/**
+ * Decodes an Ogg/Opus recording into mono normalized float PCM (`-1f..1f`) using
+ * Android's `MediaExtractor` and `MediaCodec`, reading the actual runtime output
+ * sample rate emitted via `INFO_OUTPUT_FORMAT_CHANGED` (typically 48 kHz).
+ */
+object OpusToPcmDecoder {
+
+    private const val TIMEOUT_US = 10_000L
+    private const val DEFAULT_SAMPLE_RATE = 48_000
+    private const val MAX_IDLE_POLLS_AFTER_EOS = 500
+    private const val MAX_IDLE_POLLS_TOTAL = 2_000
+    private const val INITIAL_CAPACITY_SAMPLES = 48_000
+
+    fun decodeOggOpus(file: File): DecodedPcm {
+        if (!file.exists() || !file.isFile || file.length() <= 0L) {
+            throw IOException("Audio file does not exist or is empty: ${file.absolutePath}")
+        }
+
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        try {
+            extractor.setDataSource(file.absolutePath)
+
+            val trackInfo = findAudioTrack(extractor)
+                ?: throw IllegalStateException("No audio track found in ${file.name}")
+            extractor.selectTrack(trackInfo.index)
+
+            val inputFormat = trackInfo.format
+            val mime = inputFormat.getString(MediaFormat.KEY_MIME)
+                ?: throw IllegalStateException("Audio track missing MIME type in ${file.name}")
+
+            var sampleRate = inputFormat.getIntOrDefault(MediaFormat.KEY_SAMPLE_RATE, DEFAULT_SAMPLE_RATE)
+            var channelCount = inputFormat.getIntOrDefault(MediaFormat.KEY_CHANNEL_COUNT, 1).coerceAtLeast(1)
+            var pcmEncoding = inputFormat.getIntOrDefault(
+                MediaFormat.KEY_PCM_ENCODING,
+                AudioFormat.ENCODING_PCM_16BIT,
+            )
+
+            val decoder = MediaCodec.createDecoderByType(mime)
+            codec = decoder
+            decoder.configure(inputFormat, null, null, 0)
+            decoder.start()
+
+            val bufferInfo = MediaCodec.BufferInfo()
+            val pcmAccumulator = FloatArrayAccumulator(INITIAL_CAPACITY_SAMPLES)
+
+            var inputDone = false
+            var outputDone = false
+            var idlePollsAfterEos = 0
+            var idlePollsTotal = 0
+
+            while (!outputDone) {
+                var madeProgress = false
+
+                if (!inputDone) {
+                    val inputIndex = decoder.dequeueInputBuffer(TIMEOUT_US)
+                    if (inputIndex >= 0) {
+                        madeProgress = true
+                        val inputBuffer = decoder.getInputBuffer(inputIndex)
+                        if (inputBuffer == null) {
+                            decoder.queueInputBuffer(inputIndex, 0, 0, 0L, 0)
+                        } else {
+                            inputBuffer.clear()
+                            val sampleSize = extractor.readSampleData(inputBuffer, 0)
+                            if (sampleSize < 0) {
+                                decoder.queueInputBuffer(
+                                    inputIndex,
+                                    0,
+                                    0,
+                                    0L,
+                                    MediaCodec.BUFFER_FLAG_END_OF_STREAM,
+                                )
+                                inputDone = true
+                            } else {
+                                val presentationTimeUs = extractor.sampleTime.coerceAtLeast(0L)
+                                decoder.queueInputBuffer(inputIndex, 0, sampleSize, presentationTimeUs, 0)
+                                extractor.advance()
+                            }
+                        }
+                    }
+                }
+
+                val outputIndex = decoder.dequeueOutputBuffer(bufferInfo, TIMEOUT_US)
+                when {
+                    outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        madeProgress = true
+                        val outFormat = decoder.outputFormat
+                        sampleRate = outFormat.getIntOrDefault(MediaFormat.KEY_SAMPLE_RATE, sampleRate)
+                        channelCount = outFormat.getIntOrDefault(MediaFormat.KEY_CHANNEL_COUNT, channelCount)
+                            .coerceAtLeast(1)
+                        pcmEncoding = outFormat.getIntOrDefault(
+                            MediaFormat.KEY_PCM_ENCODING,
+                            AudioFormat.ENCODING_PCM_16BIT,
+                        )
+                    }
+
+                    outputIndex == MediaCodec.INFO_TRY_AGAIN_LATER -> Unit
+
+                    outputIndex >= 0 -> {
+                        madeProgress = true
+                        try {
+                            if (bufferInfo.size > 0) {
+                                val outputBuffer = decoder.getOutputBuffer(outputIndex)
+                                if (outputBuffer != null) {
+                                    val chunk = outputBuffer.duplicate().apply {
+                                        position(bufferInfo.offset)
+                                        limit(bufferInfo.offset + bufferInfo.size)
+                                        order(ByteOrder.LITTLE_ENDIAN)
+                                    }
+                                    appendMonoSamples(
+                                        source = chunk,
+                                        encoding = pcmEncoding,
+                                        channelCount = channelCount,
+                                        accumulator = pcmAccumulator,
+                                    )
+                                }
+                            }
+                        } finally {
+                            decoder.releaseOutputBuffer(outputIndex, false)
+                        }
+
+                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                            outputDone = true
+                        }
+                    }
+                }
+
+                if (madeProgress) {
+                    idlePollsAfterEos = 0
+                    idlePollsTotal = 0
+                } else {
+                    idlePollsTotal++
+                    if (inputDone) {
+                        idlePollsAfterEos++
+                        if (idlePollsAfterEos >= MAX_IDLE_POLLS_AFTER_EOS) {
+                            throw IllegalStateException(
+                                "Audio decoder stalled waiting for EOS on ${file.name}",
+                            )
+                        }
+                    } else if (idlePollsTotal >= MAX_IDLE_POLLS_TOTAL) {
+                        throw IllegalStateException("Audio decoder stalled while reading ${file.name}")
+                    }
+                }
+            }
+
+            if (pcmAccumulator.isEmpty()) {
+                throw IllegalStateException("Decoded audio contains no PCM samples: ${file.name}")
+            }
+
+            return DecodedPcm(
+                samples = pcmAccumulator.toFloatArray(),
+                sampleRate = sampleRate.coerceAtLeast(1),
+            )
+        } finally {
+            if (codec != null) {
+                runCatching { codec.stop() }
+                runCatching { codec.release() }
+            }
+            runCatching { extractor.release() }
+        }
+    }
+
+    private fun findAudioTrack(extractor: MediaExtractor): AudioTrackInfo? {
+        for (i in 0 until extractor.trackCount) {
+            val format = extractor.getTrackFormat(i)
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+            if (mime.startsWith("audio/")) {
+                return AudioTrackInfo(index = i, format = format)
+            }
+        }
+        return null
+    }
+
+    private fun appendMonoSamples(
+        source: java.nio.ByteBuffer,
+        encoding: Int,
+        channelCount: Int,
+        accumulator: FloatArrayAccumulator,
+    ) {
+        if (encoding == AudioFormat.ENCODING_PCM_FLOAT) {
+            val floatBuffer = source.asFloatBuffer()
+            val totalSamples = floatBuffer.remaining()
+            val frames = totalSamples / channelCount
+            if (frames <= 0) return
+
+            accumulator.ensureAdditionalCapacity(frames)
+            for (frame in 0 until frames) {
+                var sum = 0f
+                for (ch in 0 until channelCount) {
+                    sum += floatBuffer.get()
+                }
+                val mono = sum / channelCount
+                accumulator.add(if (mono.isFinite()) mono.coerceIn(-1f, 1f) else 0f)
+            }
+        } else {
+            val shortBuffer = source.asShortBuffer()
+            val totalSamples = shortBuffer.remaining()
+            val frames = totalSamples / channelCount
+            if (frames <= 0) return
+
+            accumulator.ensureAdditionalCapacity(frames)
+            for (frame in 0 until frames) {
+                var sum = 0f
+                for (ch in 0 until channelCount) {
+                    sum += shortBuffer.get().toFloat() / 32_768f
+                }
+                accumulator.add((sum / channelCount).coerceIn(-1f, 1f))
+            }
+        }
+    }
+
+    private fun MediaFormat.getIntOrDefault(key: String, default: Int): Int {
+        return if (containsKey(key)) getInteger(key) else default
+    }
+
+    private data class AudioTrackInfo(
+        val index: Int,
+        val format: MediaFormat,
+    )
+
+    /** Primitive growable float array avoiding boxing overhead for long audio decodes. */
+    private class FloatArrayAccumulator(initialCapacity: Int) {
+        private var data = FloatArray(initialCapacity.coerceAtLeast(16))
+        private var size = 0
+
+        fun isEmpty(): Boolean = size == 0
+
+        fun ensureAdditionalCapacity(additional: Int) {
+            val required = size + additional
+            if (required <= data.size) return
+            var newCapacity = data.size
+            while (newCapacity < required) {
+                newCapacity = (newCapacity * 2).coerceAtLeast(required)
+            }
+            data = data.copyOf(newCapacity)
+        }
+
+        fun add(value: Float) {
+            if (size >= data.size) {
+                data = data.copyOf(data.size * 2)
+            }
+            data[size++] = value
+        }
+
+        fun toFloatArray(): FloatArray = data.copyOf(size)
+    }
+}

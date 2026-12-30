@@ -1,0 +1,203 @@
+name: Release VoicePad
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag name (e.g. v1.0.0)'
+        required: false
+        default: 'v1.0.0'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Cache sherpa-onnx AAR
+        uses: actions/cache@v4
+        with:
+          path: app/libs/sherpa-onnx-static-link-onnxruntime-2.0.4.aar
+          key: sherpa-onnx-aar-v2.0.4-0a8a733aeec4da28
+
+      - name: Resolve tag and version metadata
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG_NAME: ${{ inputs.tag_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            RAW_TAG="${INPUT_TAG_NAME:-v1.0.0}"
+          else
+            RAW_TAG="${REF_NAME}"
+          fi
+          RAW_TAG="${RAW_TAG#"${RAW_TAG%%[![:space:]]*}"}"
+          RAW_TAG="${RAW_TAG%"${RAW_TAG##*[![:space:]]}"}"
+          if [[ -z "${RAW_TAG}" ]]; then
+            RAW_TAG="v1.0.0"
+          fi
+          if [[ "${RAW_TAG}" == v* ]]; then
+            RELEASE_TAG="${RAW_TAG}"
+          else
+            RELEASE_TAG="v${RAW_TAG}"
+          fi
+          VERSION_NAME="${RELEASE_TAG#v}"
+          if [[ -z "${VERSION_NAME}" ]]; then
+            echo "::error::Resolved empty version_name from tag '${RELEASE_TAG}'"
+            exit 1
+          fi
+          if [[ ! "${RELEASE_TAG}" =~ ^v[0-9A-Za-z._+-]+$ ]]; then
+            echo "::error::Invalid release tag format: '${RELEASE_TAG}'"
+            exit 1
+          fi
+          echo "Resolved release_tag=${RELEASE_TAG}, version_name=${VERSION_NAME}"
+          {
+            echo "release_tag=${RELEASE_TAG}"
+            echo "version_name=${VERSION_NAME}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Configure optional release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_PATH: ${{ runner.temp }}/release-keystore.jks
+        run: |
+          set -euo pipefail
+          if [[ -n "${KEYSTORE_BASE64}" && -n "${KEY_ALIAS}" && -n "${KEYSTORE_PASSWORD}" && -n "${KEY_PASSWORD}" ]]; then
+            printf '%s' "${KEYSTORE_BASE64}" | tr -d '[:space:]' | base64 --decode > "${KEYSTORE_PATH}"
+            if [[ ! -s "${KEYSTORE_PATH}" ]]; then
+              echo "::error::Decoded release keystore is empty."
+              exit 1
+            fi
+            echo "Using release keystore signing for APK build."
+            write_env() {
+              local name="$1"
+              local value="$2"
+              local delim
+              delim="EOF_$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
+              {
+                printf '%s<<%s\n' "${name}" "${delim}"
+                printf '%s\n' "${value}"
+                printf '%s\n' "${delim}"
+              } >> "${GITHUB_ENV}"
+            }
+            write_env "KEYSTORE_FILE" "${KEYSTORE_PATH}"
+            write_env "KEY_ALIAS" "${KEY_ALIAS}"
+            write_env "KEYSTORE_PASSWORD" "${KEYSTORE_PASSWORD}"
+            write_env "KEY_PASSWORD" "${KEY_PASSWORD}"
+          else
+            if [[ -n "${KEYSTORE_BASE64}" || -n "${KEY_ALIAS}" || -n "${KEYSTORE_PASSWORD}" || -n "${KEY_PASSWORD}" ]]; then
+              echo "::warning::Only a subset of release signing secrets is configured (need all four: KEYSTORE_BASE64, KEY_ALIAS, KEYSTORE_PASSWORD, KEY_PASSWORD). Falling back to debug-key signing."
+            fi
+            echo "Debug-key signing fallback will be used so the release APK installs directly out-of-the-box."
+          fi
+
+      - name: Ensure Android SDK 37.1 is installed
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.1" "build-tools;36.0.0" > /dev/null || true
+
+      - name: Build release APK
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew assembleRelease -PvoicepadVersionName="${VERSION_NAME}" --stacktrace
+          mkdir -p release-assets
+          APK_DIR="app/build/outputs/apk/release"
+          APK_PATH=""
+          if [[ -f "${APK_DIR}/app-release.apk" ]]; then
+            APK_PATH="${APK_DIR}/app-release.apk"
+          elif [[ -f "${APK_DIR}/app-release-unsigned.apk" ]]; then
+            APK_PATH="${APK_DIR}/app-release-unsigned.apk"
+          else
+            APK_PATH="$(find "${APK_DIR}" -maxdepth 1 -type f -name '*.apk' | sort | head -n 1 || true)"
+          fi
+          if [[ -z "${APK_PATH}" || ! -f "${APK_PATH}" ]]; then
+            echo "::error::No release APK found in ${APK_DIR}"
+            ls -la "${APK_DIR}" || true
+            exit 1
+          fi
+          DEST_APK="release-assets/VoicePad-${RELEASE_TAG}.apk"
+          cp "${APK_PATH}" "${DEST_APK}"
+          echo "Copied ${APK_PATH} -> ${DEST_APK}"
+
+      - name: Download and verify Whisper small (int8) ONNX models
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          BASE_URL="https://huggingface.co/csukuangfj/sherpa-onnx-whisper-small/resolve/main"
+          SHA_FILE="release-assets/models.sha256"
+          : > "${SHA_FILE}"
+
+          download_and_verify() {
+            local filename="$1"
+            local expected_size="$2"
+            local expected_sha256="$3"
+            local dest="release-assets/${filename}"
+
+            echo "Downloading ${filename}..."
+            curl -fsSL --retry 3 --retry-delay 5 -o "${dest}" "${BASE_URL}/${filename}"
+
+            local actual_size
+            actual_size="$(stat -c%s "${dest}")"
+            if [[ "${actual_size}" != "${expected_size}" ]]; then
+              echo "::error::Size mismatch for ${filename}: expected ${expected_size} bytes, got ${actual_size} bytes"
+              exit 1
+            fi
+
+            printf '%s  %s\n' "${expected_sha256}" "${filename}" >> "${SHA_FILE}"
+          }
+
+          download_and_verify "small-encoder.int8.onnx" "112442483" "4cbe7b22fa9026b843b60a68640c747de05bafb1a11b57edc0e66c232d9f33a9"
+          download_and_verify "small-decoder.int8.onnx" "262226114" "acad50b5c782696e91b55914cc5ab4f756f1532f76e22aa6fc615f39fb69a8ee"
+          download_and_verify "small-tokens.txt"        "816730"    "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126"
+
+          (cd release-assets && sha256sum -c models.sha256)
+          cat "${SHA_FILE}"
+
+      - name: Clean up temporary keystore
+        if: always()
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/release-keystore.jks
+        run: |
+          if [[ -f "${KEYSTORE_PATH}" ]]; then
+            rm -f "${KEYSTORE_PATH}"
+            echo "Removed temporary keystore."
+          fi
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.release_tag }}
+          name: VoicePad ${{ steps.meta.outputs.release_tag }}
+          generate_release_notes: true
+          files: |
+            release-assets/VoicePad-${{ steps.meta.outputs.release_tag }}.apk
+            release-assets/small-encoder.int8.onnx
+            release-assets/small-decoder.int8.onnx
+            release-assets/small-tokens.txt
+            release-assets/models.sha256
