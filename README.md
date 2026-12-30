@@ -107,3 +107,17 @@ For tag `v1.0.0`, the workflow:
    - `small-decoder.int8.onnx`
    - `small-tokens.txt`
    - `models.sha256`
+
+## Build & Release with Google Colab (Fallback)
+
+If GitHub Actions runners are queued or unavailable, you can compile `VoicePad`, verify all 3 Whisper `small` (int8) models, download the APK, and publish the full GitHub Release (with release notes and all 5 assets) directly from Google Colab:
+
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/austin12363/VoicePad/blob/main/colab/VoicePad_Colab_Release.ipynb)
+
+1. Open [colab/VoicePad_Colab_Release.ipynb](colab/VoicePad_Colab_Release.ipynb) in Google Colab.
+2. In Cell 1, confirm `RELEASE_TAG` (e.g. `v1.0.0`) and `GIT_REF` (`main` or a tag).
+3. To publish the GitHub Release from Cell 5, add a fine-grained GitHub PAT named `GITHUB_TOKEN` in **Colab Secrets** (key icon in the left sidebar) — or enter it when prompted — with:
+   - **Repository access:** `Only select repositories` → `austin12363/VoicePad`
+   - **Permissions → Repository permissions → Contents:** `Read and write`
+4. Run **Runtime → Run all**. The notebook builds `VoicePad-<tag>.apk`, downloads and SHA-256-verifies the 3 Whisper model files, publishes all 5 assets with release notes to GitHub Releases, and downloads the APK to your browser (with optional Google Drive backup).
+
