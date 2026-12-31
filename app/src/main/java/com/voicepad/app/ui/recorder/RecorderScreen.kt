@@ -19,9 +19,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -33,6 +35,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -41,8 +47,11 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,6 +72,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -71,6 +81,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.voicepad.app.audio.RecorderPhase
+import com.voicepad.app.data.db.TranscriptSegment
 import com.voicepad.app.data.prefs.UserPreferencesRepository
 import com.voicepad.app.model.WhisperLanguages
 import com.voicepad.app.ui.components.FileSizePill
@@ -78,6 +89,7 @@ import com.voicepad.app.ui.components.LanguageSelectorBottomSheet
 import com.voicepad.app.ui.components.LiveWaveformVisualizer
 import com.voicepad.app.ui.components.MorphingRecordButton
 import com.voicepad.app.ui.theme.VoicePadTabularStyles
+import com.voicepad.app.util.formatDuration
 import com.voicepad.app.util.formatTimerTenths
 
 @Composable
@@ -93,6 +105,10 @@ fun RecorderScreen(
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
     val selectedLanguage by viewModel.selectedLanguage.collectAsStateWithLifecycle()
     val selectedTask by viewModel.selectedTask.collectAsStateWithLifecycle()
+    val audioCodec by viewModel.audioCodec.collectAsStateWithLifecycle()
+    val bitrateKbps by viewModel.bitrateKbps.collectAsStateWithLifecycle()
+    val liveTranscriptionEnabled by viewModel.liveTranscriptionEnabled.collectAsStateWithLifecycle()
+    val modelsAvailable by viewModel.modelsAvailable.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
 
     var hasMicPermission by remember {
@@ -119,7 +135,7 @@ fun RecorderScreen(
         }
     }
 
-    // Re-check RECORD_AUDIO when returning from system App Settings.
+    // Re-check RECORD_AUDIO and model status when returning from system settings.
     DisposableEffect(lifecycleOwner, context) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -131,6 +147,7 @@ fun RecorderScreen(
                 if (granted) {
                     permissionDeniedOnce = false
                 }
+                viewModel.refreshModelAvailability()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -158,6 +175,8 @@ fun RecorderScreen(
     } else {
         "Transcribe"
     }
+    val displayedCodec = if (isSessionActive) session.audioCodec else audioCodec
+    val displayedBitrate = if (isSessionActive) session.bitrateKbps else bitrateKbps
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -169,7 +188,7 @@ fun RecorderScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            // Top bar: close + language/task selector pill
+            // Top bar: close + live toggle + language/task selector pill
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -195,33 +214,87 @@ fun RecorderScreen(
                     )
                 }
 
-                Surface(
-                    onClick = { showLanguageSheet = true },
-                    enabled = !isSaving,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp,
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    val liveActive = liveTranscriptionEnabled && modelsAvailable
+                    Surface(
+                        onClick = viewModel::toggleLiveTranscription,
+                        enabled = !isSaving,
+                        shape = CircleShape,
+                        color = if (liveActive) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (liveActive) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            },
+                        ),
+                        shadowElevation = 0.dp,
+                        tonalElevation = 0.dp,
                     ) {
-                        Text(
-                            text = "${WhisperLanguages.badgeFor(selectedLanguage)} · $taskLabel",
-                            style = VoicePadTabularStyles.monoBadge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Change language or task",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Subtitles,
+                                contentDescription = "Toggle live transcription",
+                                tint = if (liveActive) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Text(
+                                text = "Live",
+                                style = VoicePadTabularStyles.monoBadge,
+                                color = if (liveActive) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = { showLanguageSheet = true },
+                        enabled = !isSaving,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 0.dp,
+                        tonalElevation = 0.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 13.dp, end = 9.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Text(
+                                text = "${WhisperLanguages.badgeFor(selectedLanguage)} · $taskLabel",
+                                style = VoicePadTabularStyles.monoBadge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Change language or task",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -267,14 +340,18 @@ fun RecorderScreen(
                     .weight(1f)
                     .fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
+                verticalArrangement = if (liveTranscriptionEnabled) Arrangement.Top else Arrangement.Center,
             ) {
+                if (liveTranscriptionEnabled) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                }
+
                 RecorderStatusCaption(
                     phase = session.phase,
                     isSaving = isSaving,
                 )
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(if (liveTranscriptionEnabled) 8.dp else 14.dp))
 
                 Text(
                     text = formatTimerTenths(session.elapsedMs),
@@ -287,14 +364,31 @@ fun RecorderScreen(
                     maxLines = 1,
                 )
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                // Fixed-height slot prevents layout jitter when the file-size pill appears.
-                Box(
+                // Codec/bitrate pill + estimated file size while recording
+                Row(
                     modifier = Modifier.height(28.dp),
-                    contentAlignment = Alignment.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    androidx.compose.animation.AnimatedVisibility(
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 0.dp,
+                        tonalElevation = 0.dp,
+                    ) {
+                        Text(
+                            text = "${displayedCodec.shortLabel} · $displayedBitrate kbps",
+                            style = VoicePadTabularStyles.monoBadge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+
+                    AnimatedVisibility(
                         visible = isSessionActive,
                         enter = fadeIn(tween(180)),
                         exit = fadeOut(tween(140)),
@@ -306,7 +400,18 @@ fun RecorderScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(36.dp))
+                Spacer(modifier = Modifier.height(if (liveTranscriptionEnabled) 10.dp else 20.dp))
+
+                // Quick mid-recording language switch strip (Taglish, Auto, TL, EN)
+                QuickLanguageSwitchRow(
+                    selectedLanguageCode = selectedLanguage,
+                    enabled = !isSaving,
+                    onSelectLanguage = { code ->
+                        viewModel.selectLanguageAndTask(code, selectedTask)
+                    },
+                )
+
+                Spacer(modifier = Modifier.height(if (liveTranscriptionEnabled) 12.dp else 24.dp))
 
                 HorizontalDivider(
                     modifier = Modifier.padding(horizontal = 20.dp),
@@ -319,8 +424,8 @@ fun RecorderScreen(
                     isRecording = session.phase == RecorderPhase.RECORDING,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(160.dp)
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                        .height(if (liveTranscriptionEnabled) 96.dp else 160.dp)
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
                 )
 
                 HorizontalDivider(
@@ -328,6 +433,23 @@ fun RecorderScreen(
                     thickness = 1.dp,
                     color = MaterialTheme.colorScheme.outlineVariant,
                 )
+
+                if (liveTranscriptionEnabled) {
+                    LiveTranscriptPane(
+                        segments = session.liveSegments,
+                        draftText = session.liveDraftText,
+                        draftLanguage = session.liveDraftLanguage,
+                        isProcessing = session.isLiveProcessing,
+                        phase = session.phase,
+                        modelsAvailable = modelsAvailable,
+                        lastDetectedLanguage = session.lastDetectedLanguage,
+                        selectedLanguageCode = selectedLanguage,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                    )
+                }
             }
 
             // Bottom hardware-inspired transport dock
@@ -527,6 +649,255 @@ fun RecorderScreen(
 }
 
 @Composable
+private fun QuickLanguageSwitchRow(
+    selectedLanguageCode: String,
+    enabled: Boolean,
+    onSelectLanguage: (String) -> Unit,
+) {
+    val normalized = WhisperLanguages.normalizeCode(selectedLanguageCode)
+    Row(
+        modifier = Modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        QUICK_LANGUAGE_OPTIONS.forEach { (code, label) ->
+            val isSelected = normalized == code
+            FilterChip(
+                selected = isSelected,
+                enabled = enabled,
+                onClick = { onSelectLanguage(code) },
+                shape = CircleShape,
+                label = {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                    )
+                },
+                border = FilterChipDefaults.filterChipBorder(
+                    enabled = enabled,
+                    selected = isSelected,
+                    borderColor = MaterialTheme.colorScheme.outlineVariant,
+                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                    borderWidth = 1.dp,
+                    selectedBorderWidth = 1.dp,
+                ),
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiveTranscriptPane(
+    segments: List<TranscriptSegment>,
+    draftText: String,
+    draftLanguage: String,
+    isProcessing: Boolean,
+    phase: RecorderPhase,
+    modelsAvailable: Boolean,
+    lastDetectedLanguage: String,
+    selectedLanguageCode: String,
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
+    val hasDraft = draftText.isNotBlank()
+    val totalItems = segments.size + if (hasDraft) 1 else 0
+
+    LaunchedEffect(totalItems, draftText) {
+        if (totalItems > 0) {
+            listState.animateScrollToItem(totalItems - 1)
+        }
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Pane header showing live status and detected language
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    val dotAlpha = if (isProcessing) {
+                        val transition = rememberInfiniteTransition(label = "live_caption_dot")
+                        val alpha by transition.animateFloat(
+                            initialValue = 0.25f,
+                            targetValue = 1.0f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(durationMillis = 550, easing = FastOutSlowInEasing),
+                                repeatMode = RepeatMode.Reverse,
+                            ),
+                            label = "live_caption_dot_alpha",
+                        )
+                        alpha
+                    } else {
+                        1f
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .graphicsLayer { alpha = dotAlpha }
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    !modelsAvailable -> MaterialTheme.colorScheme.outline
+                                    isProcessing -> MaterialTheme.colorScheme.primary
+                                    phase == RecorderPhase.RECORDING -> MaterialTheme.colorScheme.tertiary
+                                    else -> MaterialTheme.colorScheme.outline
+                                },
+                            ),
+                    )
+                    Text(
+                        text = when {
+                            !modelsAvailable -> "MODEL REQUIRED"
+                            isProcessing -> "TRANSCRIBING"
+                            phase == RecorderPhase.RECORDING -> "LIVE CAPTIONS"
+                            phase == RecorderPhase.PAUSED -> "PAUSED"
+                            else -> "LIVE READY"
+                        },
+                        style = VoicePadTabularStyles.monoBadge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                val badgeCode = lastDetectedLanguage.ifBlank { selectedLanguageCode }
+                if (badgeCode.isNotBlank() || selectedLanguageCode.isEmpty()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shadowElevation = 0.dp,
+                        tonalElevation = 0.dp,
+                    ) {
+                        Text(
+                            text = if (lastDetectedLanguage.isNotBlank()) {
+                                "Detected: ${WhisperLanguages.badgeFor(lastDetectedLanguage)}"
+                            } else {
+                                WhisperLanguages.badgeFor(selectedLanguageCode)
+                            },
+                            style = VoicePadTabularStyles.monoBadge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant,
+            )
+
+            if (totalItems == 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Text(
+                        text = when {
+                            !modelsAvailable -> "Download the Whisper model in Settings to enable live offline transcription."
+                            phase == RecorderPhase.RECORDING -> "Listening… speak in Tagalog, English, or switch mid-sentence."
+                            phase == RecorderPhase.PAUSED -> "Recording paused. Resume to continue live transcription."
+                            else -> "Live offline transcription will appear here as you speak."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    itemsIndexed(
+                        items = segments,
+                        key = { index, seg -> "${index}_${seg.startMs}_${seg.endMs}" },
+                    ) { _, segment ->
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = formatDuration(segment.startMs),
+                                    style = VoicePadTabularStyles.monoBadge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                if (segment.languageCode.isNotBlank()) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shadowElevation = 0.dp,
+                                        tonalElevation = 0.dp,
+                                    ) {
+                                        Text(
+                                            text = WhisperLanguages.badgeFor(segment.languageCode),
+                                            style = VoicePadTabularStyles.monoBadge,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = segment.text,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+
+                    if (hasDraft) {
+                        item(key = "live_draft") {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                if (draftLanguage.isNotBlank()) {
+                                    Text(
+                                        text = "${WhisperLanguages.badgeFor(draftLanguage)} · listening…",
+                                        style = VoicePadTabularStyles.monoBadge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Text(
+                                    text = draftText,
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        fontStyle = FontStyle.Italic,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun RecorderStatusCaption(
     phase: RecorderPhase,
     isSaving: Boolean,
@@ -671,3 +1042,10 @@ private fun RecorderErrorBanner(
         }
     }
 }
+
+private val QUICK_LANGUAGE_OPTIONS = listOf(
+    "tl,en" to "Taglish",
+    "" to "Auto",
+    "tl" to "TL",
+    "en" to "EN",
+)

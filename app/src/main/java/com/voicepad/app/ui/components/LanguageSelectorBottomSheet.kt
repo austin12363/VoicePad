@@ -167,10 +167,10 @@ fun LanguageSelectorBottomSheet(
             ) {
                 pinnedLanguages.forEach { language ->
                     val isSelected = language.code.lowercase() == normalizedSelectedCode
-                    val chipLabel = if (language.code.isEmpty()) {
-                        language.displayName
-                    } else {
-                        "${language.displayName} (${language.code})"
+                    val chipLabel = when {
+                        language.code.isEmpty() -> language.displayName
+                        language.code.contains(',') -> language.displayName
+                        else -> "${language.displayName} (${language.code})"
                     }
                     FilterChip(
                         selected = isSelected,
@@ -201,7 +201,15 @@ fun LanguageSelectorBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Taglish automatically switches between Tagalog and English per phrase.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
 
             OutlinedTextField(
                 value = searchQuery,

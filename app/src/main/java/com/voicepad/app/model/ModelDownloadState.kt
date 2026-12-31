@@ -10,10 +10,12 @@ sealed interface ModelDownloadState {
         val currentFileIndex: Int,
         val totalFiles: Int,
         val usingFallback: Boolean,
+        val variant: WhisperModelVariant = WhisperModelVariant.SMALL,
     ) : ModelDownloadState
 
     data class Verifying(
         val currentFileName: String,
+        val variant: WhisperModelVariant = WhisperModelVariant.SMALL,
     ) : ModelDownloadState
 
     data object Ready : ModelDownloadState
@@ -21,6 +23,29 @@ sealed interface ModelDownloadState {
     data class Error(
         val message: String,
     ) : ModelDownloadState
+}
+
+sealed interface CleanupModelDownloadState {
+    data object Idle : CleanupModelDownloadState
+
+    data class Downloading(
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+        val model: CleanupLlmModel,
+        val usingFallback: Boolean,
+    ) : CleanupModelDownloadState
+
+    data class Verifying(
+        val model: CleanupLlmModel,
+    ) : CleanupModelDownloadState
+
+    data class Ready(
+        val model: CleanupLlmModel,
+    ) : CleanupModelDownloadState
+
+    data class Error(
+        val message: String,
+    ) : CleanupModelDownloadState
 }
 
 data class FileIntegrityStatus(

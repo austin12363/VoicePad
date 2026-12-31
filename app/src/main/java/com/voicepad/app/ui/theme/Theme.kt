@@ -14,6 +14,7 @@ import com.voicepad.app.data.prefs.ThemeMode
 fun VoicePadTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
     useDynamicColor: Boolean = true,
+    useAmoledDark: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val darkTheme = when (themeMode) {
@@ -22,11 +23,17 @@ fun VoicePadTheme(
         ThemeMode.DARK -> true
     }
 
-    val colorScheme = if (useDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    val baseScheme = if (useDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val context = LocalContext.current
         if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else {
         if (darkTheme) VoicePadDarkColorScheme else VoicePadLightColorScheme
+    }
+
+    val colorScheme = if (darkTheme && useAmoledDark) {
+        baseScheme.toAmoledDark()
+    } else {
+        baseScheme
     }
 
     MaterialExpressiveTheme(

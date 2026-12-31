@@ -4,8 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.voicepad.app.data.prefs.UserPreferencesRepository
+import com.voicepad.app.model.DeviceCapabilities
 import com.voicepad.app.model.ModelDownloadState
+import com.voicepad.app.model.ModelHeadroomStatus
 import com.voicepad.app.model.ModelManager
+import com.voicepad.app.model.WhisperModelVariant
 import com.voicepad.app.speech.WhisperEngine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,6 +32,8 @@ data class OnboardingUiState(
     val micPermanentlyDenied: Boolean = false,
     val defaultLanguage: String = "",
     val defaultTask: String = UserPreferencesRepository.TASK_TRANSCRIBE,
+    val selectedModelVariant: WhisperModelVariant = WhisperModelVariant.SMALL,
+    val deviceCapabilities: DeviceCapabilities? = null,
     val downloadState: ModelDownloadState = ModelDownloadState.Idle,
     val selfCheckState: SelfCheckState = SelfCheckState.Idle,
     val modelsAlreadyPresent: Boolean = false,
@@ -39,6 +44,12 @@ data class OnboardingUiState(
                 downloadState !is ModelDownloadState.Downloading &&
                 downloadState !is ModelDownloadState.Verifying &&
                 downloadState !is ModelDownloadState.Error)
+
+    fun headroomFor(variant: WhisperModelVariant): ModelHeadroomStatus =
+        deviceCapabilities?.headroomFor(variant) ?: ModelHeadroomStatus.SAFE
+
+    fun warningMessageFor(variant: WhisperModelVariant): String? =
+        deviceCapabilities?.warningMessageFor(variant)
 }
 
 class OnboardingViewModel(
@@ -47,24 +58,29 @@ class OnboardingViewModel(
     private val whisperEngine: WhisperEngine,
 ) : ViewModel() {
 
+    private val capabilities: DeviceCapabilities = modelManager.deviceCapabilities
+
     private val _uiState = MutableStateFlow(
         OnboardingUiState(
+            selectedModelVariant = modelManager.activeVariant,
+            deviceCapabilities = capabilities,
             downloadState = modelManager.downloadState.value,
-            modelsAlreadyPresent = modelManager.areModelsPresent(),
+            modelsAlreadyPresent = modelManager.areModelsPresent(modelManager.activeVariant),
         ),
     )
     val uiState: StateFlow<OnboardingUiState> = _uiState.asStateFlow()
 
-    private var downloadAutoStarted = false
     private var selfCheckAutoStarted = false
     private var hasSeededPreferences = false
     private var hasCheckedInitialJump = false
     private var userChangedLanguageOrTask = false
+    private var userChangedModelVariant = false
 
     init {
         viewModelScope.launch {
             modelManager.downloadState.collect { state ->
-                val present = modelManager.areModelsPresent()
+                val active = _uiState.value.selectedModelVariant
+                val present = modelManager.areModelsPresent(active)
                 _uiState.update { current ->
                     current.copy(
                         downloadState = state,
@@ -76,12 +92,29 @@ class OnboardingViewModel(
 
         viewModelScope.launch {
             val prefs = userPreferencesRepository.preferencesFlow.first()
-            if (!hasSeededPreferences && !userChangedLanguageOrTask) {
+            if (!hasSeededPreferences) {
                 hasSeededPreferences = true
+                val resolvedModel = if (userChangedModelVariant) {
+                    _uiState.value.selectedModelVariant
+                } else {
+                    prefs.resolvedWhisperVariant(capabilities)
+                }
+                modelManager.setActiveVariant(resolvedModel)
                 _uiState.update { current ->
                     current.copy(
-                        defaultLanguage = prefs.defaultLanguage,
-                        defaultTask = prefs.defaultTask,
+                        defaultLanguage = if (userChangedLanguageOrTask) {
+                            current.defaultLanguage
+                        } else {
+                            prefs.defaultLanguage
+                        },
+                        defaultTask = if (userChangedLanguageOrTask) {
+                            current.defaultTask
+                        } else {
+                            prefs.defaultTask
+                        },
+                        selectedModelVariant = resolvedModel,
+                        modelsAlreadyPresent = modelManager.areModelsPresent(resolvedModel),
+                        downloadState = modelManager.downloadState.value,
                     )
                 }
             }
@@ -99,7 +132,9 @@ class OnboardingViewModel(
 
         viewModelScope.launch {
             val prefs = userPreferencesRepository.preferencesFlow.first()
-            val present = modelManager.areModelsPresent()
+            val resolvedVariant = prefs.resolvedWhisperVariant(capabilities)
+            modelManager.setActiveVariant(resolvedVariant)
+            val present = modelManager.areModelsPresent(resolvedVariant)
             if (prefs.isSetupComplete && !present && micGranted) {
                 _uiState.update { current ->
                     current.copy(
@@ -107,6 +142,7 @@ class OnboardingViewModel(
                         movingForward = true,
                         isMicGranted = true,
                         micPermanentlyDenied = false,
+                        selectedModelVariant = resolvedVariant,
                         modelsAlreadyPresent = false,
                     )
                 }
@@ -174,9 +210,30 @@ class OnboardingViewModel(
         }
     }
 
+    fun selectModelVariant(variant: WhisperModelVariant) {
+        if (variant == _uiState.value.selectedModelVariant) return
+
+        userChangedModelVariant = true
+        modelManager.cancelDownload()
+        modelManager.setActiveVariant(variant)
+        selfCheckAutoStarted = false
+
+        _uiState.update {
+            it.copy(
+                selectedModelVariant = variant,
+                modelsAlreadyPresent = modelManager.areModelsPresent(variant),
+                downloadState = modelManager.downloadState.value,
+                selfCheckState = SelfCheckState.Idle,
+            )
+        }
+        viewModelScope.launch {
+            userPreferencesRepository.setWhisperModelVariant(variant)
+        }
+    }
+
     fun startOrRetryDownload(forceRedownload: Boolean = false) {
-        downloadAutoStarted = true
-        modelManager.enqueueDownload(forceRedownload = forceRedownload)
+        val selected = _uiState.value.selectedModelVariant
+        modelManager.enqueueDownload(variant = selected, forceRedownload = forceRedownload)
     }
 
     fun cancelDownload() {
@@ -186,10 +243,11 @@ class OnboardingViewModel(
     fun runSelfCheck() {
         if (_uiState.value.selfCheckState is SelfCheckState.Running) return
         selfCheckAutoStarted = true
+        val selected = _uiState.value.selectedModelVariant
         _uiState.update { it.copy(selfCheckState = SelfCheckState.Running) }
 
         viewModelScope.launch {
-            val result = whisperEngine.selfCheck()
+            val result = whisperEngine.selfCheck(variant = selected)
             _uiState.update { current ->
                 current.copy(
                     selfCheckState = result.fold(
@@ -208,6 +266,7 @@ class OnboardingViewModel(
 
     fun completeOnboarding(onComplete: () -> Unit) {
         viewModelScope.launch {
+            userPreferencesRepository.setWhisperModelVariant(_uiState.value.selectedModelVariant)
             userPreferencesRepository.setSetupComplete(true)
             onComplete()
         }
@@ -216,16 +275,13 @@ class OnboardingViewModel(
     private fun onEnterStep(step: Int) {
         when (step) {
             STEP_MODEL_DOWNLOAD -> {
-                val present = modelManager.areModelsPresent()
-                val currentDownload = modelManager.downloadState.value
-                _uiState.update { it.copy(modelsAlreadyPresent = present) }
-
-                val alreadyInFlightOrFailed = currentDownload is ModelDownloadState.Downloading ||
-                    currentDownload is ModelDownloadState.Verifying ||
-                    currentDownload is ModelDownloadState.Error
-                if (!present && !alreadyInFlightOrFailed && !downloadAutoStarted) {
-                    downloadAutoStarted = true
-                    modelManager.enqueueDownload(forceRedownload = false)
+                val selected = _uiState.value.selectedModelVariant
+                val present = modelManager.areModelsPresent(selected)
+                _uiState.update {
+                    it.copy(
+                        modelsAlreadyPresent = present,
+                        downloadState = modelManager.downloadState.value,
+                    )
                 }
             }
 

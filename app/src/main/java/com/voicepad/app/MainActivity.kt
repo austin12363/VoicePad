@@ -11,6 +11,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
             VoicePadTheme(
                 themeMode = loadedPrefs?.themeMode ?: ThemeMode.SYSTEM,
                 useDynamicColor = loadedPrefs?.useDynamicColor ?: true,
+                useAmoledDark = loadedPrefs?.useAmoledDark ?: false,
             ) {
                 if (loadedPrefs == null) {
                     // Hold a clean surface frame until the first DataStore snapshot arrives
@@ -65,10 +67,21 @@ class MainActivity : ComponentActivity() {
                             .background(MaterialTheme.colorScheme.surface),
                     )
                 } else {
+                    LaunchedEffect(loadedPrefs.whisperModelVariantOverride) {
+                        val resolved = loadedPrefs.resolvedWhisperVariant(
+                            appContainer.deviceCapabilities,
+                        )
+                        appContainer.modelManager.setActiveVariant(resolved)
+                    }
+
                     // Lock the initial route once resolved so deleting models in Settings
                     // doesn't unexpectedly tear down the active backstack mid-session.
                     val startDestination = remember {
-                        val modelsPresent = appContainer.modelManager.areModelsPresent()
+                        val resolved = loadedPrefs.resolvedWhisperVariant(
+                            appContainer.deviceCapabilities,
+                        )
+                        appContainer.modelManager.setActiveVariant(resolved)
+                        val modelsPresent = appContainer.modelManager.areModelsPresent(resolved)
                         if (loadedPrefs.isSetupComplete && modelsPresent) {
                             Routes.LIBRARY
                         } else {

@@ -8,14 +8,25 @@ class TranscriptSegmentTest {
     @Test
     fun encodeAndDecodeSegments_roundTripsAccurately() {
         val segments = listOf(
-            TranscriptSegment(startMs = 0L, endMs = 2_450L, text = "Magandang umaga."),
-            TranscriptSegment(startMs = 2_450L, endMs = 6_100L, text = "Let's review the notes."),
+            TranscriptSegment(startMs = 0L, endMs = 2_450L, text = "Magandang umaga.", languageCode = "tl"),
+            TranscriptSegment(startMs = 2_450L, endMs = 6_100L, text = "Let's review the notes.", languageCode = "en"),
         )
 
         val encoded = encodeSegments(segments)
         val decoded = decodeSegments(encoded)
 
         assertEquals(segments, decoded)
+    }
+
+    @Test
+    fun decodeSegments_defaultsMissingLanguageCodeToEmpty() {
+        val legacyJson = """[{"startMs":0,"endMs":1500,"text":"Legacy note"}]"""
+        val decoded = decodeSegments(legacyJson)
+
+        assertEquals(
+            listOf(TranscriptSegment(startMs = 0L, endMs = 1_500L, text = "Legacy note", languageCode = "")),
+            decoded,
+        )
     }
 
     @Test

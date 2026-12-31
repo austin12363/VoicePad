@@ -26,6 +26,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,19 +42,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
@@ -96,9 +101,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.voicepad.app.data.prefs.UserPreferencesRepository
-import com.voicepad.app.model.ModelConfig
+import com.voicepad.app.model.DeviceCapabilities
+import com.voicepad.app.model.DeviceTier
 import com.voicepad.app.model.ModelDownloadState
+import com.voicepad.app.model.ModelHeadroomStatus
 import com.voicepad.app.model.WhisperLanguages
+import com.voicepad.app.model.WhisperModelVariant
 import com.voicepad.app.ui.components.ExpressiveStepIndicator
 import com.voicepad.app.ui.components.LanguageBadge
 import com.voicepad.app.ui.components.LanguageSelectorBottomSheet
@@ -217,8 +225,11 @@ fun OnboardingScreen(
                     )
 
                     OnboardingViewModel.STEP_MODEL_DOWNLOAD -> ModelDownloadStep(
+                        selectedModelVariant = uiState.selectedModelVariant,
+                        deviceCapabilities = uiState.deviceCapabilities,
                         downloadState = uiState.downloadState,
                         isModelReady = uiState.isModelReady,
+                        onSelectVariant = viewModel::selectModelVariant,
                         onRetryOrStart = { viewModel.startOrRetryDownload(forceRedownload = false) },
                         onCancel = viewModel::cancelDownload,
                         onContinue = viewModel::goNext,
@@ -226,6 +237,7 @@ fun OnboardingScreen(
 
                     else -> SelfCheckStep(
                         selfCheckState = uiState.selfCheckState,
+                        selectedModelVariant = uiState.selectedModelVariant,
                         selectedLanguage = uiState.defaultLanguage,
                         selectedTask = uiState.defaultTask,
                         onRetry = viewModel::runSelfCheck,
@@ -345,8 +357,8 @@ private fun WelcomeStep(
 
             PrivacyCalloutRow(
                 icon = Icons.Rounded.Translate,
-                title = "99+ Whisper languages",
-                description = "Powered locally by Whisper small (int8) with Taglish, English, and auto-detect.",
+                title = "Adaptive Whisper + AI cleanup",
+                description = "Auto-tunes Whisper Base, Small, or Large-v3-Turbo for your RAM with optional Taglish cleanup.",
             )
             HorizontalDivider(
                 thickness = 1.dp,
@@ -628,7 +640,7 @@ private fun PermissionsStep(
                             ),
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.OpenInNew,
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp),
                             )
@@ -825,10 +837,10 @@ private fun LanguageStep(
             ) {
                 pinnedLanguages.forEach { language ->
                     val isSelected = language.code.lowercase() == normalizedCode
-                    val label = if (language.code.isEmpty()) {
-                        language.displayName
-                    } else {
-                        "${language.displayName} (${language.code})"
+                    val label = when {
+                        language.code.isEmpty() -> language.displayName
+                        language.code.contains(',') -> language.displayName
+                        else -> "${language.displayName} (${language.code})"
                     }
                     FilterChip(
                         selected = isSelected,
@@ -982,12 +994,18 @@ private fun LanguageStep(
 
 @Composable
 private fun ModelDownloadStep(
+    selectedModelVariant: WhisperModelVariant,
+    deviceCapabilities: DeviceCapabilities?,
     downloadState: ModelDownloadState,
     isModelReady: Boolean,
+    onSelectVariant: (WhisperModelVariant) -> Unit,
     onRetryOrStart: () -> Unit,
     onCancel: () -> Unit,
     onContinue: () -> Unit,
 ) {
+    val isDownloadingOrVerifying =
+        downloadState is ModelDownloadState.Downloading || downloadState is ModelDownloadState.Verifying
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1007,12 +1025,111 @@ private fun ModelDownloadStep(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "One-time download of Whisper small (int8). Verified with SHA-256 checksums so transcription works cleanly offline.",
+                text = "VoicePad auto-recommends a Whisper tier for your hardware. You can override it anytime with SHA-256 verified offline downloads.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(18.dp))
+
+            if (deviceCapabilities != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp,
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Memory,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = deviceCapabilities.tier.displayName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = when (deviceCapabilities.tier) {
+                                    DeviceTier.ULTRA_FLAGSHIP -> MaterialTheme.colorScheme.primaryContainer
+                                    DeviceTier.MID_RANGE -> MaterialTheme.colorScheme.secondaryContainer
+                                    DeviceTier.ENTRY_LOW_RAM -> MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                shadowElevation = 0.dp,
+                                tonalElevation = 0.dp,
+                            ) {
+                                Text(
+                                    text = deviceCapabilities.tier.badgeLabel,
+                                    style = VoicePadTabularStyles.monoBadge,
+                                    color = when (deviceCapabilities.tier) {
+                                        DeviceTier.ULTRA_FLAGSHIP -> MaterialTheme.colorScheme.onPrimaryContainer
+                                        DeviceTier.MID_RANGE -> MaterialTheme.colorScheme.onSecondaryContainer
+                                        DeviceTier.ENTRY_LOW_RAM -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = deviceCapabilities.formattedSummary(),
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (deviceCapabilities.isCleanupLlmSupported) {
+                            Text(
+                                text = "Optional Stage 2 AI Cleanup (Wispr-style Taglish formatting) can be managed in Settings after setup.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(18.dp))
+            }
+
+            Text(
+                text = "CHOOSE ASR MODEL",
+                style = VoicePadTabularStyles.monoBadge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                WhisperModelVariant.entries.forEach { variant ->
+                    val headroom = deviceCapabilities?.headroomFor(variant) ?: ModelHeadroomStatus.SAFE
+                    val warning = deviceCapabilities?.warningMessageFor(variant)
+                    val isSelected = selectedModelVariant == variant
+                    OnboardingModelChoiceCard(
+                        variant = variant,
+                        headroom = headroom,
+                        warningMessage = warning,
+                        isSelected = isSelected,
+                        enabled = !isDownloadingOrVerifying,
+                        onClick = { onSelectVariant(variant) },
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
 
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -1029,10 +1146,14 @@ private fun ModelDownloadStep(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = "Whisper small (int8)",
+                            text = selectedModelVariant.displayName,
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
                         )
+                        Spacer(modifier = Modifier.width(8.dp))
                         Surface(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1040,7 +1161,7 @@ private fun ModelDownloadStep(
                             tonalElevation = 0.dp,
                         ) {
                             Text(
-                                text = formatFileSize(ModelConfig.TOTAL_MODEL_BYTES),
+                                text = formatFileSize(selectedModelVariant.totalBytes),
                                 style = VoicePadTabularStyles.monoBadge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
@@ -1054,7 +1175,7 @@ private fun ModelDownloadStep(
                         color = MaterialTheme.colorScheme.outlineVariant,
                     )
 
-                    ModelConfig.REQUIRED_FILES.forEachIndexed { index, spec ->
+                    selectedModelVariant.requiredFiles.forEachIndexed { index, spec ->
                         val isCurrentFile = when (downloadState) {
                             is ModelDownloadState.Downloading -> downloadState.currentFileName == spec.fileName
                             is ModelDownloadState.Verifying -> downloadState.currentFileName == spec.fileName
@@ -1062,6 +1183,7 @@ private fun ModelDownloadStep(
                         }
                         val isCompletedFile = isModelReady || (
                             downloadState is ModelDownloadState.Downloading &&
+                                downloadState.variant == selectedModelVariant &&
                                 index < downloadState.currentFileIndex
                             )
 
@@ -1117,7 +1239,7 @@ private fun ModelDownloadStep(
                             )
                         }
 
-                        if (index < ModelConfig.REQUIRED_FILES.lastIndex) {
+                        if (index < selectedModelVariant.requiredFiles.lastIndex) {
                             HorizontalDivider(
                                 thickness = 1.dp,
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
@@ -1246,7 +1368,7 @@ private fun ModelDownloadStep(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "${formatFileSize(ModelConfig.TOTAL_MODEL_BYTES)} downloaded and verified.",
+                                text = "${formatFileSize(selectedModelVariant.totalBytes)} downloaded and verified.",
                                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1309,15 +1431,18 @@ private fun ModelDownloadStep(
 
                 else -> {
                     Text(
-                        text = "Ready to download ${formatFileSize(ModelConfig.TOTAL_MODEL_BYTES)} over Wi-Fi or mobile data. Progress resumes safely if interrupted.",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "Ready to download ${formatFileSize(selectedModelVariant.totalBytes)} over Wi-Fi or mobile data. Progress resumes safely if interrupted.",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(modifier = Modifier.height(14.dp))
-                    OutlinedButton(
+                    Button(
                         onClick = onRetryOrStart,
                         shape = CircleShape,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        elevation = ButtonDefaults.buttonElevation(
+                            defaultElevation = 0.dp,
+                            pressedElevation = 0.dp,
+                        ),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Download,
@@ -1325,7 +1450,11 @@ private fun ModelDownloadStep(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(text = "Start Download")
+                        Text(
+                            text = "Download ${selectedModelVariant.shortLabel} (${formatFileSize(selectedModelVariant.totalBytes)})",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -1344,9 +1473,170 @@ private fun ModelDownloadStep(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OnboardingModelChoiceCard(
+    variant: WhisperModelVariant,
+    headroom: ModelHeadroomStatus,
+    warningMessage: String?,
+    isSelected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val hasWarning = headroom == ModelHeadroomStatus.EXCEEDS_HEADROOM ||
+        headroom == ModelHeadroomStatus.HIGH_OOM_RISK
+    val containerColor = if (isSelected) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+    val borderColor = when {
+        isSelected -> MaterialTheme.colorScheme.primary
+        headroom == ModelHeadroomStatus.HIGH_OOM_RISK -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = containerColor,
+        border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor),
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 15.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Selected",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    } else if (hasWarning) {
+                        Icon(
+                            imageVector = Icons.Rounded.WarningAmber,
+                            contentDescription = "Memory warning",
+                            tint = if (headroom == ModelHeadroomStatus.HIGH_OOM_RISK) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.tertiary
+                            },
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                    Text(
+                        text = variant.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = formatFileSize(variant.totalBytes),
+                    style = VoicePadTabularStyles.monoBadge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+
+            Text(
+                text = variant.tagline,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp,
+                ) {
+                    Text(
+                        text = "~${formatFileSize(variant.estimatedRamBytes)} RAM",
+                        style = VoicePadTabularStyles.monoBadge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+
+                val badgeSpec = when (headroom) {
+                    ModelHeadroomStatus.RECOMMENDED -> Triple(
+                        "RECOMMENDED",
+                        MaterialTheme.colorScheme.secondaryContainer,
+                        MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                    ModelHeadroomStatus.SAFE -> Triple(
+                        "SAFE",
+                        MaterialTheme.colorScheme.surfaceContainerHigh,
+                        MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    ModelHeadroomStatus.EXCEEDS_HEADROOM -> Triple(
+                        "EXCEEDS HEADROOM",
+                        MaterialTheme.colorScheme.tertiaryContainer,
+                        MaterialTheme.colorScheme.onTertiaryContainer,
+                    )
+                    ModelHeadroomStatus.HIGH_OOM_RISK -> Triple(
+                        "HIGH OOM RISK",
+                        MaterialTheme.colorScheme.errorContainer,
+                        MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = badgeSpec.second,
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp,
+                ) {
+                    Text(
+                        text = badgeSpec.first,
+                        style = VoicePadTabularStyles.monoBadge,
+                        color = badgeSpec.third,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
+
+            if (warningMessage != null && isSelected) {
+                Text(
+                    text = warningMessage,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = if (headroom == ModelHeadroomStatus.HIGH_OOM_RISK) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.tertiary
+                    },
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun SelfCheckStep(
     selfCheckState: SelfCheckState,
+    selectedModelVariant: WhisperModelVariant,
     selectedLanguage: String,
     selectedTask: String,
     onRetry: () -> Unit,
@@ -1388,7 +1678,7 @@ private fun SelfCheckStep(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Loading Whisper small (int8) into memory to confirm offline transcription works on this device.",
+                        text = "Loading ${selectedModelVariant.displayName} into memory to confirm offline transcription works on this device.",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -1423,7 +1713,7 @@ private fun SelfCheckStep(
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Text(
-                        text = "Model loaded cleanly in memory. Ready to record and transcribe 100% offline.",
+                        text = "${selectedModelVariant.displayName} loaded cleanly in memory. Ready to record and transcribe 100% offline.",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -1445,7 +1735,7 @@ private fun SelfCheckStep(
                         ) {
                             LanguageBadge(languageCode = selectedLanguage)
                             Text(
-                                text = "$taskLabel · ${formatFileSize(ModelConfig.TOTAL_MODEL_BYTES)}",
+                                text = "$taskLabel · ${selectedModelVariant.shortLabel} · ${formatFileSize(selectedModelVariant.totalBytes)}",
                                 style = VoicePadTabularStyles.monoBadge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

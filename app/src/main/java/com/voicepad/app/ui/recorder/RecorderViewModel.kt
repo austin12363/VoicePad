@@ -6,14 +6,19 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.voicepad.app.audio.AudioCodec
 import com.voicepad.app.audio.RecorderController
 import com.voicepad.app.audio.RecorderPhase
 import com.voicepad.app.audio.RecordingSessionState
 import com.voicepad.app.data.db.RecordingEntity
 import com.voicepad.app.data.db.TranscriptionStatus
+import com.voicepad.app.data.db.buildFullTranscript
+import com.voicepad.app.data.db.encodeSegments
 import com.voicepad.app.data.db.encodeWaveformPeaks
 import com.voicepad.app.data.prefs.UserPreferencesRepository
 import com.voicepad.app.data.repository.RecordingRepository
+import com.voicepad.app.model.ModelManager
+import com.voicepad.app.model.WhisperLanguages
 import com.voicepad.app.speech.TranscriptionWorker
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -33,6 +38,7 @@ class RecorderViewModel(
     private val recorderController: RecorderController,
     private val recordingRepository: RecordingRepository,
     private val userPreferencesRepository: UserPreferencesRepository,
+    private val modelManager: ModelManager,
 ) : ViewModel() {
 
     val sessionState: StateFlow<RecordingSessionState> = recorderController.state
@@ -43,6 +49,18 @@ class RecorderViewModel(
     private val _selectedTask = MutableStateFlow(UserPreferencesRepository.TASK_TRANSCRIBE)
     val selectedTask: StateFlow<String> = _selectedTask.asStateFlow()
 
+    private val _audioCodec = MutableStateFlow(AudioCodec.OPUS)
+    val audioCodec: StateFlow<AudioCodec> = _audioCodec.asStateFlow()
+
+    private val _bitrateKbps = MutableStateFlow(AudioCodec.OPUS.defaultBitrateKbps)
+    val bitrateKbps: StateFlow<Int> = _bitrateKbps.asStateFlow()
+
+    private val _liveTranscriptionEnabled = MutableStateFlow(true)
+    val liveTranscriptionEnabled: StateFlow<Boolean> = _liveTranscriptionEnabled.asStateFlow()
+
+    private val _modelsAvailable = MutableStateFlow(modelManager.areModelsPresent())
+    val modelsAvailable: StateFlow<Boolean> = _modelsAvailable.asStateFlow()
+
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
 
@@ -51,15 +69,32 @@ class RecorderViewModel(
 
     @Volatile
     private var hasUserOverriddenSelection = false
+    @Volatile
+    private var hasUserOverriddenLiveToggle = false
 
     init {
         viewModelScope.launch {
-            val prefs = runCatching {
-                userPreferencesRepository.preferencesFlow.first()
-            }.getOrNull()
-            if (prefs != null && !hasUserOverriddenSelection) {
-                _selectedLanguage.value = prefs.defaultLanguage
-                _selectedTask.value = normalizeTask(prefs.defaultTask)
+            userPreferencesRepository.preferencesFlow.collect { prefs ->
+                _audioCodec.value = prefs.audioCodec
+                _bitrateKbps.value = prefs.audioBitrateKbps
+                if (!hasUserOverriddenSelection) {
+                    _selectedLanguage.value = prefs.defaultLanguage
+                    _selectedTask.value = normalizeTask(prefs.defaultTask)
+                    recorderController.setLiveLanguageAndTask(
+                        prefs.defaultLanguage,
+                        normalizeTask(prefs.defaultTask),
+                    )
+                }
+                if (!hasUserOverriddenLiveToggle) {
+                    _liveTranscriptionEnabled.value = prefs.liveTranscriptionEnabled
+                    recorderController.setLiveTranscriptionEnabled(prefs.liveTranscriptionEnabled)
+                }
+            }
+        }
+
+        viewModelScope.launch {
+            modelManager.downloadState.collect {
+                _modelsAvailable.value = modelManager.areModelsPresent()
             }
         }
 
@@ -78,29 +113,82 @@ class RecorderViewModel(
                     val nowMs = System.currentTimeMillis()
                     val recordingId = UUID.randomUUID().toString()
                     val title = formatAutoTitle(nowMs)
-                    val languageCode = _selectedLanguage.value
+                    val requestedLanguage = _selectedLanguage.value
                     val task = _selectedTask.value
 
-                    val entity = RecordingEntity(
-                        id = recordingId,
-                        title = title,
-                        filePath = result.filePath,
-                        createdAtEpochMs = nowMs,
-                        durationMs = result.durationMs,
-                        fileSizeBytes = result.fileSizeBytes,
-                        languageCode = languageCode,
-                        task = task,
-                        status = TranscriptionStatus.QUEUED,
-                        waveformPeaksJson = encodeWaveformPeaks(result.waveformPeaks),
-                    )
-                    recordingRepository.upsert(entity)
-                    TranscriptionWorker.enqueue(
-                        context = appContext,
-                        recordingId = entity.id,
-                        language = entity.languageCode,
-                        task = entity.task,
-                    )
-                    _savedRecordingId.emit(entity.id)
+                    if (result.liveTranscriptionComplete) {
+                        val requestedSpec = WhisperLanguages.parseLanguageSpec(requestedLanguage)
+                        val counts = linkedMapOf<String, Int>()
+                        result.liveSegments.forEach { seg ->
+                            if (seg.languageCode.isNotBlank()) {
+                                counts[seg.languageCode] = (counts[seg.languageCode] ?: 0) + 1
+                            }
+                        }
+                        val resolvedLanguage = when (requestedSpec) {
+                            is WhisperLanguages.LanguageSpec.CodeSwitch -> requestedLanguage
+                            is WhisperLanguages.LanguageSpec.Fixed -> requestedSpec.code
+                            WhisperLanguages.LanguageSpec.Auto ->
+                                TranscriptionWorker.resolveAutoLanguageCode(counts)
+                        }
+
+                        val prefs = runCatching {
+                            userPreferencesRepository.preferencesFlow.first()
+                        }.getOrNull()
+                        val capabilities = modelManager.deviceCapabilities
+                        val cleanupModel = prefs?.resolvedCleanupModel(capabilities)
+                        val shouldRunCleanup = result.liveSegments.isNotEmpty() &&
+                            prefs?.resolvedCleanupEnabled(capabilities) == true &&
+                            cleanupModel != null &&
+                            modelManager.isCleanupModelPresent(cleanupModel)
+
+                        val entity = RecordingEntity(
+                            id = recordingId,
+                            title = title,
+                            filePath = result.filePath,
+                            createdAtEpochMs = nowMs,
+                            durationMs = result.durationMs,
+                            fileSizeBytes = result.fileSizeBytes,
+                            languageCode = resolvedLanguage,
+                            task = task,
+                            status = if (shouldRunCleanup) {
+                                TranscriptionStatus.TRANSCRIBING
+                            } else {
+                                TranscriptionStatus.COMPLETED
+                            },
+                            fullTranscript = buildFullTranscript(result.liveSegments),
+                            segmentsJson = encodeSegments(result.liveSegments),
+                            waveformPeaksJson = encodeWaveformPeaks(result.waveformPeaks),
+                        )
+                        recordingRepository.upsert(entity)
+                        if (shouldRunCleanup) {
+                            TranscriptionWorker.enqueueCleanupOnly(
+                                context = appContext,
+                                recordingId = entity.id,
+                            )
+                        }
+                        _savedRecordingId.emit(entity.id)
+                    } else {
+                        val entity = RecordingEntity(
+                            id = recordingId,
+                            title = title,
+                            filePath = result.filePath,
+                            createdAtEpochMs = nowMs,
+                            durationMs = result.durationMs,
+                            fileSizeBytes = result.fileSizeBytes,
+                            languageCode = requestedLanguage,
+                            task = task,
+                            status = TranscriptionStatus.QUEUED,
+                            waveformPeaksJson = encodeWaveformPeaks(result.waveformPeaks),
+                        )
+                        recordingRepository.upsert(entity)
+                        TranscriptionWorker.enqueue(
+                            context = appContext,
+                            recordingId = entity.id,
+                            language = entity.languageCode,
+                            task = entity.task,
+                        )
+                        _savedRecordingId.emit(entity.id)
+                    }
                 } finally {
                     _isSaving.value = false
                 }
@@ -108,9 +196,22 @@ class RecorderViewModel(
         }
     }
 
+    fun refreshModelAvailability() {
+        _modelsAvailable.value = modelManager.areModelsPresent()
+    }
+
     fun startOrToggleRecording() {
         when (sessionState.value.phase) {
-            RecorderPhase.IDLE -> recorderController.startRecording()
+            RecorderPhase.IDLE -> {
+                _modelsAvailable.value = modelManager.areModelsPresent()
+                recorderController.startRecording(
+                    codec = _audioCodec.value,
+                    bitrateKbps = _bitrateKbps.value,
+                    liveTranscriptionEnabled = _liveTranscriptionEnabled.value,
+                    languageCode = _selectedLanguage.value,
+                    task = _selectedTask.value,
+                )
+            }
             RecorderPhase.RECORDING -> recorderController.pauseRecording()
             RecorderPhase.PAUSED -> recorderController.resumeRecording()
         }
@@ -129,8 +230,21 @@ class RecorderViewModel(
 
     fun selectLanguageAndTask(code: String, task: String) {
         hasUserOverriddenSelection = true
-        _selectedLanguage.value = code.trim()
-        _selectedTask.value = normalizeTask(task)
+        val normalizedCode = WhisperLanguages.normalizeCode(code)
+        val normalizedTask = normalizeTask(task)
+        _selectedLanguage.value = normalizedCode
+        _selectedTask.value = normalizedTask
+        recorderController.setLiveLanguageAndTask(normalizedCode, normalizedTask)
+    }
+
+    fun toggleLiveTranscription() {
+        hasUserOverriddenLiveToggle = true
+        val next = !_liveTranscriptionEnabled.value
+        _liveTranscriptionEnabled.value = next
+        recorderController.setLiveTranscriptionEnabled(next)
+        viewModelScope.launch {
+            userPreferencesRepository.setLiveTranscriptionEnabled(next)
+        }
     }
 
     fun clearError() {
@@ -155,6 +269,7 @@ class RecorderViewModel(
             recorderController: RecorderController,
             recordingRepository: RecordingRepository,
             userPreferencesRepository: UserPreferencesRepository,
+            modelManager: ModelManager,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 RecorderViewModel(
@@ -162,6 +277,7 @@ class RecorderViewModel(
                     recorderController = recorderController,
                     recordingRepository = recordingRepository,
                     userPreferencesRepository = userPreferencesRepository,
+                    modelManager = modelManager,
                 )
             }
         }

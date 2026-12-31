@@ -8,8 +8,12 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,6 +74,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,23 +83,35 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.voicepad.app.audio.AudioCodec
 import com.voicepad.app.data.db.RecordingEntity
 import com.voicepad.app.data.db.TranscriptSegment
 import com.voicepad.app.data.db.TranscriptionStatus
+import com.voicepad.app.model.WhisperLanguages
 import com.voicepad.app.ui.components.FileSizePill
 import com.voicepad.app.ui.components.FloatingPlaybackBar
 import com.voicepad.app.ui.components.LanguageBadge
@@ -102,6 +120,7 @@ import com.voicepad.app.ui.components.MiniWaveformPreview
 import com.voicepad.app.ui.components.TranscriptionStatusBadge
 import com.voicepad.app.ui.theme.VoicePadTabularStyles
 import com.voicepad.app.util.ExportUtils
+import com.voicepad.app.util.WordTimingEstimator
 import com.voicepad.app.util.formatDuration
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -289,7 +308,9 @@ fun DetailScreen(
 
                             Spacer(modifier = Modifier.height(20.dp))
 
+                            val recordingCodec = AudioCodec.fromFilePath(recording.filePath)
                             ActionChipRow(
+                                shareLabel = "Share .${recordingCodec.fileExtension}",
                                 canCopy = hasTranscriptText,
                                 canExport = hasTranscriptText,
                                 canEdit = canEditTranscript,
@@ -314,7 +335,7 @@ fun DetailScreen(
                                     )
                                 },
                                 onShareAudio = {
-                                    ExportUtils.shareAudioOgg(context, recording)
+                                    ExportUtils.shareAudio(context, recording)
                                         .onFailure { error ->
                                             viewModel.postMessage(
                                                 error.localizedMessage ?: "Unable to share audio file",
@@ -369,6 +390,7 @@ fun DetailScreen(
                                             durationMs = displayedDurationMs,
                                             positionMs = displayedPositionMs,
                                             isPlaying = isCurrentlyPlaying,
+                                            scrollState = scrollState,
                                             onSeekTo = viewModel::seekTo,
                                             onRetranscribe = { showLanguageSheet = true },
                                         )
@@ -707,7 +729,25 @@ private fun MetadataRow(recording: RecordingEntity) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
+            val recordingCodec = remember(recording.filePath) {
+                AudioCodec.fromFilePath(recording.filePath)
+            }
             FileSizePill(bytes = recording.fileSizeBytes)
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shadowElevation = 0.dp,
+                tonalElevation = 0.dp,
+            ) {
+                Text(
+                    text = ".${recordingCodec.fileExtension.uppercase(Locale.ROOT)}",
+                    style = VoicePadTabularStyles.monoBadge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+            }
             LanguageBadge(languageCode = recording.languageCode)
             if (recording.task.equals("translate", ignoreCase = true)) {
                 Surface(
@@ -765,6 +805,7 @@ private fun MetadataRow(recording: RecordingEntity) {
 
 @Composable
 private fun ActionChipRow(
+    shareLabel: String,
     canCopy: Boolean,
     canExport: Boolean,
     canEdit: Boolean,
@@ -795,7 +836,7 @@ private fun ActionChipRow(
             onClick = onExportTxt,
         )
         ActionPill(
-            label = "Share .ogg",
+            label = shareLabel,
             icon = Icons.Rounded.Share,
             enabled = true,
             onClick = onShareAudio,
@@ -1038,6 +1079,7 @@ private fun TranscriptReaderSection(
     durationMs: Long,
     positionMs: Long,
     isPlaying: Boolean,
+    scrollState: ScrollState,
     onSeekTo: (Long) -> Unit,
     onRetranscribe: () -> Unit,
 ) {
@@ -1099,12 +1141,49 @@ private fun TranscriptReaderSection(
         }
     }
 
+    var sectionTopY by remember { mutableIntStateOf(0) }
+    val segmentOffsets = remember { mutableStateMapOf<Int, Int>() }
+    val scrollAnchorPx = with(LocalDensity.current) { 96.dp.roundToPx() }
+
+    LaunchedEffect(activeIndex, isPlaying) {
+        if (!isPlaying || activeIndex < 0 || scrollState.isScrollInProgress) return@LaunchedEffect
+        val segOffset = segmentOffsets[activeIndex] ?: return@LaunchedEffect
+        val targetScroll = (sectionTopY + segOffset - scrollAnchorPx).coerceAtLeast(0)
+        scrollState.animateScrollTo(targetScroll, animationSpec = tween(durationMillis = 320))
+    }
+
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val primaryContainerColor = MaterialTheme.colorScheme.primaryContainer
+    val onPrimaryContainerColor = MaterialTheme.colorScheme.onPrimaryContainer
+    val onSurfaceColor = MaterialTheme.colorScheme.onSurface
+    val upcomingWordColor = onSurfaceColor.copy(alpha = 0.52f)
+    val upcomingSegmentColor = onSurfaceColor.copy(alpha = 0.72f)
+    val touchSlop = LocalViewConfiguration.current.touchSlop
+
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                sectionTopY = coords.positionInParent().y.toInt()
+            },
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
         displaySegments.forEachIndexed { index, segment ->
             val isActive = index == activeIndex
+            val trimmedText = remember(segment.text) { segment.text.trim() }
+            val timedWords = remember(trimmedText, segment.startMs, segment.endMs) {
+                WordTimingEstimator.estimateWords(
+                    segmentText = trimmedText,
+                    startMs = segment.startMs,
+                    endMs = segment.endMs,
+                )
+            }
+            val activeWordIdx = if (isActive) {
+                WordTimingEstimator.activeWordIndex(timedWords, positionMs)
+            } else {
+                -1
+            }
+
             val pillFill by animateColorAsState(
                 targetValue = if (isActive) {
                     MaterialTheme.colorScheme.primaryContainer
@@ -1132,34 +1211,155 @@ private fun TranscriptReaderSection(
                 animationSpec = tween(durationMillis = 180),
                 label = "segment_pill_border",
             )
+            val accentBarColor by animateColorAsState(
+                targetValue = if (isActive) primaryColor else Color.Transparent,
+                animationSpec = tween(durationMillis = 200),
+                label = "segment_accent_bar",
+            )
 
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            val annotatedText = remember(
+                trimmedText,
+                timedWords,
+                isActive,
+                activeWordIdx,
+                isPlaying,
+                activeIndex,
+                index,
+                onSurfaceColor,
+                onPrimaryContainerColor,
+                primaryContainerColor,
+                upcomingWordColor,
+                upcomingSegmentColor,
             ) {
-                Surface(
-                    onClick = { onSeekTo(segment.startMs) },
-                    shape = CircleShape,
-                    color = pillFill,
-                    border = BorderStroke(1.dp, pillBorder),
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp,
-                ) {
-                    Text(
-                        text = formatDuration(segment.startMs),
-                        style = VoicePadTabularStyles.monoBadge,
-                        color = pillText,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
+                buildAnnotatedString {
+                    append(trimmedText)
+                    if (isActive && activeWordIdx >= 0 && timedWords.isNotEmpty()) {
+                        timedWords.forEachIndexed { wIdx, word ->
+                            val style = when {
+                                wIdx < activeWordIdx -> SpanStyle(color = onSurfaceColor)
+                                wIdx == activeWordIdx -> SpanStyle(
+                                    color = onPrimaryContainerColor,
+                                    background = primaryContainerColor,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                else -> SpanStyle(color = upcomingWordColor)
+                            }
+                            addStyle(style, word.startIndex, word.endIndex)
+                        }
+                    } else if (isPlaying && activeIndex >= 0 && index > activeIndex) {
+                        addStyle(SpanStyle(color = upcomingSegmentColor), 0, trimmedText.length)
+                    } else {
+                        addStyle(SpanStyle(color = onSurfaceColor), 0, trimmedText.length)
+                    }
                 }
+            }
 
-                SelectionContainer {
-                    Text(
-                        text = segment.text.trim(),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+            var textLayoutResult by remember(trimmedText) { mutableStateOf<TextLayoutResult?>(null) }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        segmentOffsets[index] = coords.positionInParent().y.toInt()
+                    },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 4.dp, bottom = 2.dp)
+                        .width(3.dp)
+                        .height(22.dp)
+                        .clip(CircleShape)
+                        .background(accentBarColor),
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Surface(
+                            onClick = { onSeekTo(segment.startMs) },
+                            shape = CircleShape,
+                            color = pillFill,
+                            border = BorderStroke(1.dp, pillBorder),
+                            shadowElevation = 0.dp,
+                            tonalElevation = 0.dp,
+                        ) {
+                            Text(
+                                text = formatDuration(segment.startMs),
+                                style = VoicePadTabularStyles.monoBadge,
+                                color = pillText,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+
+                        if (segment.languageCode.isNotBlank()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isActive) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isActive) {
+                                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant
+                                    },
+                                ),
+                                shadowElevation = 0.dp,
+                                tonalElevation = 0.dp,
+                            ) {
+                                Text(
+                                    text = WhisperLanguages.badgeFor(segment.languageCode),
+                                    style = VoicePadTabularStyles.monoBadge,
+                                    color = if (isActive) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    SelectionContainer {
+                        Text(
+                            text = annotatedText,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = onSurfaceColor,
+                            onTextLayout = { layout -> textLayoutResult = layout },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .pointerInput(timedWords, touchSlop) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+                                        val distance = (up.position - down.position).getDistance()
+                                        if (distance <= touchSlop) {
+                                            val layout = textLayoutResult ?: return@awaitEachGesture
+                                            val charOffset = layout.getOffsetForPosition(up.position)
+                                            val matchedWord = timedWords.firstOrNull {
+                                                charOffset in it.startIndex..it.endIndex
+                                            } ?: timedWords.minByOrNull {
+                                                kotlin.math.abs(it.startIndex - charOffset)
+                                            }
+                                            if (matchedWord != null) {
+                                                onSeekTo(matchedWord.startMs)
+                                            }
+                                        }
+                                    }
+                                },
+                        )
+                    }
                 }
             }
         }

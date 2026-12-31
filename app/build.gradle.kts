@@ -17,7 +17,7 @@ val rawVersionName = (findProperty("voicepadVersionName") as? String)
     ?.trim()
     ?.removePrefix("v")
     ?.takeIf { it.isNotEmpty() }
-    ?: "1.0.0"
+    ?: "1.1.0"
 
 fun parseVersionCode(versionName: String): Int {
     val core = versionName.substringBefore("-").substringBefore("+")
@@ -275,8 +275,281 @@ tasks.named("preBuild") {
     dependsOn(downloadSherpaOnnxAar)
 }
 
+val jump3rJarUrls = listOf(
+    "https://repo1.maven.org/maven2/de/sciss/jump3r/1.0.5/jump3r-1.0.5.jar",
+    "https://maven.aliyun.com/repository/public/de/sciss/jump3r/1.0.5/jump3r-1.0.5.jar",
+    "https://repo.huaweicloud.com/repository/maven/de/sciss/jump3r/1.0.5/jump3r-1.0.5.jar",
+)
+val jump3rJarFile = layout.projectDirectory
+    .file("libs/jump3r-1.0.5.jar")
+    .asFile
+val jump3rJarExpectedSize = 353082L
+val jump3rJarExpectedSha256 =
+    "89a5894eee514f9e86a61f01d59b2665af6eddcc25b01accc86514bae16f0054"
+
+val downloadJump3rJar by tasks.registering {
+    group = "setup"
+    description = "Downloads and verifies jump3r-1.0.5.jar (pure-Java LAME MP3 encoder)"
+    outputs.file(jump3rJarFile)
+    outputs.upToDateWhen {
+        jump3rJarFile.isFile &&
+            jump3rJarFile.length() == jump3rJarExpectedSize &&
+            computeSha256(jump3rJarFile) == jump3rJarExpectedSha256
+    }
+
+    doLast {
+        if (
+            jump3rJarFile.isFile &&
+            jump3rJarFile.length() == jump3rJarExpectedSize &&
+            computeSha256(jump3rJarFile) == jump3rJarExpectedSha256
+        ) {
+            logger.lifecycle("Verified existing ${jump3rJarFile.name}")
+            return@doLast
+        }
+
+        jump3rJarFile.parentFile.mkdirs()
+        val partFile = File(jump3rJarFile.parentFile, "${jump3rJarFile.name}.part")
+        var lastError: Throwable? = null
+
+        for (candidateUrl in jump3rJarUrls) {
+            if (partFile.exists()) {
+                partFile.delete()
+            }
+            try {
+                var currentUrl = candidateUrl
+                val connection: HttpURLConnection
+                var redirects = 0
+                while (true) {
+                    val conn = (URI(currentUrl).toURL().openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = 20_000
+                        readTimeout = 60_000
+                        setRequestProperty("User-Agent", "VoicePad-Gradle")
+                    }
+                    val code = conn.responseCode
+                    if (code in setOf(301, 302, 303, 307, 308)) {
+                        val location = conn.getHeaderField("Location")
+                            ?: error("HTTP $code redirect without Location header from $currentUrl")
+                        conn.disconnect()
+                        redirects++
+                        if (redirects > 10) {
+                            error("Too many HTTP redirects while downloading $candidateUrl")
+                        }
+                        currentUrl = URI(currentUrl).resolve(location).toString()
+                        continue
+                    }
+                    if (code != HttpURLConnection.HTTP_OK) {
+                        conn.disconnect()
+                        error("HTTP $code from $currentUrl")
+                    }
+                    connection = conn
+                    break
+                }
+
+                logger.lifecycle("Downloading $candidateUrl ...")
+                val digest = MessageDigest.getInstance("SHA-256")
+                var totalBytes = 0L
+                try {
+                    connection.inputStream.buffered(64 * 1024).use { input ->
+                        partFile.outputStream().buffered(64 * 1024).use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read <= 0) break
+                                output.write(buffer, 0, read)
+                                digest.update(buffer, 0, read)
+                                totalBytes += read
+                            }
+                        }
+                    }
+                } finally {
+                    connection.disconnect()
+                }
+
+                if (totalBytes != jump3rJarExpectedSize) {
+                    error(
+                        "Size mismatch for ${jump3rJarFile.name} from $candidateUrl: " +
+                            "expected $jump3rJarExpectedSize bytes, got $totalBytes bytes",
+                    )
+                }
+
+                val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+                if (actualSha256 != jump3rJarExpectedSha256) {
+                    error(
+                        "SHA-256 mismatch for ${jump3rJarFile.name} from $candidateUrl: " +
+                            "expected $jump3rJarExpectedSha256, got $actualSha256",
+                    )
+                }
+
+                try {
+                    Files.move(
+                        partFile.toPath(),
+                        jump3rJarFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE,
+                    )
+                } catch (_: AtomicMoveNotSupportedException) {
+                    Files.move(
+                        partFile.toPath(),
+                        jump3rJarFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING,
+                    )
+                }
+                logger.lifecycle("Downloaded and verified ${jump3rJarFile.name} ($totalBytes bytes)")
+                return@doLast
+            } catch (t: Throwable) {
+                if (partFile.exists()) {
+                    partFile.delete()
+                }
+                logger.warn("Failed fetching ${jump3rJarFile.name} from $candidateUrl: ${t.message}")
+                lastError = t
+            }
+        }
+
+        throw IllegalStateException(
+            "Unable to download verified ${jump3rJarFile.name} from any configured mirror",
+            lastError,
+        )
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn(downloadJump3rJar)
+}
+
+val llamaAndroidAarUrl =
+    "https://github.com/ffmpegkit-maintained/llama-android/releases/download/v0.1.1/library-release.aar"
+val llamaAndroidAarFile = layout.projectDirectory
+    .file("libs/llama-android-0.1.1.aar")
+    .asFile
+val llamaAndroidAarExpectedSize = 2062204L
+val llamaAndroidAarExpectedSha256 =
+    "fdccf04c77de470004d7e54679bb918074ee9dbf31ea75af8c014d19c31e7501"
+
+val downloadLlamaAndroidAar by tasks.registering {
+    group = "setup"
+    description = "Downloads and verifies llama-android-0.1.1.aar (prebuilt llama.cpp Android runtime)"
+    outputs.file(llamaAndroidAarFile)
+    outputs.upToDateWhen {
+        llamaAndroidAarFile.isFile &&
+            llamaAndroidAarFile.length() == llamaAndroidAarExpectedSize &&
+            computeSha256(llamaAndroidAarFile) == llamaAndroidAarExpectedSha256
+    }
+
+    doLast {
+        if (
+            llamaAndroidAarFile.isFile &&
+            llamaAndroidAarFile.length() == llamaAndroidAarExpectedSize &&
+            computeSha256(llamaAndroidAarFile) == llamaAndroidAarExpectedSha256
+        ) {
+            logger.lifecycle("Verified existing ${llamaAndroidAarFile.name}")
+            return@doLast
+        }
+
+        llamaAndroidAarFile.parentFile.mkdirs()
+        val partFile = File(llamaAndroidAarFile.parentFile, "${llamaAndroidAarFile.name}.part")
+        if (partFile.exists()) {
+            partFile.delete()
+        }
+
+        try {
+            var currentUrl = llamaAndroidAarUrl
+            val connection: HttpURLConnection
+            var redirects = 0
+            while (true) {
+                val conn = (URI(currentUrl).toURL().openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 30_000
+                    readTimeout = 120_000
+                    setRequestProperty("User-Agent", "VoicePad-Gradle")
+                }
+                val code = conn.responseCode
+                if (code in setOf(301, 302, 303, 307, 308)) {
+                    val location = conn.getHeaderField("Location")
+                        ?: error("HTTP $code redirect without Location header from $currentUrl")
+                    conn.disconnect()
+                    redirects++
+                    if (redirects > 10) {
+                        error("Too many HTTP redirects while downloading $llamaAndroidAarUrl")
+                    }
+                    currentUrl = URI(currentUrl).resolve(location).toString()
+                    continue
+                }
+                if (code != HttpURLConnection.HTTP_OK) {
+                    conn.disconnect()
+                    error("Failed to download $llamaAndroidAarUrl (HTTP $code from $currentUrl)")
+                }
+                connection = conn
+                break
+            }
+
+            logger.lifecycle("Downloading $llamaAndroidAarUrl ...")
+            val digest = MessageDigest.getInstance("SHA-256")
+            var totalBytes = 0L
+            try {
+                connection.inputStream.buffered(64 * 1024).use { input ->
+                    partFile.outputStream().buffered(64 * 1024).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
+                            totalBytes += read
+                        }
+                    }
+                }
+            } finally {
+                connection.disconnect()
+            }
+
+            if (totalBytes != llamaAndroidAarExpectedSize) {
+                error(
+                    "Size mismatch for ${llamaAndroidAarFile.name}: " +
+                        "expected $llamaAndroidAarExpectedSize bytes, got $totalBytes bytes",
+                )
+            }
+
+            val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+            if (actualSha256 != llamaAndroidAarExpectedSha256) {
+                error(
+                    "SHA-256 mismatch for ${llamaAndroidAarFile.name}: " +
+                        "expected $llamaAndroidAarExpectedSha256, got $actualSha256",
+                )
+            }
+
+            try {
+                Files.move(
+                    partFile.toPath(),
+                    llamaAndroidAarFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(
+                    partFile.toPath(),
+                    llamaAndroidAarFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
+            logger.lifecycle("Downloaded and verified ${llamaAndroidAarFile.name} ($totalBytes bytes)")
+        } catch (t: Throwable) {
+            if (partFile.exists()) {
+                partFile.delete()
+            }
+            throw t
+        }
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn(downloadLlamaAndroidAar)
+}
+
 dependencies {
     implementation(files("libs/sherpa-onnx-static-link-onnxruntime-2.0.4.aar"))
+    implementation(files("libs/jump3r-1.0.5.jar"))
+    implementation(files("libs/llama-android-0.1.1.aar"))
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

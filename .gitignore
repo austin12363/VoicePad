@@ -3,8 +3,9 @@
 build/
 app/build/
 
-# Downloaded native AAR artifacts
+# Downloaded native AAR & JAR artifacts
 app/libs/*.aar
+app/libs/*.jar
 app/libs/*.part
 
 # Local machine & signing files

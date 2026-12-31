@@ -120,25 +120,83 @@ object WhisperLanguages {
         WhisperLanguage("su", "Sundanese", "Basa Sunda"),
     )
 
+    val TAGLISH = WhisperLanguage(
+        code = "tl,en",
+        displayName = "Taglish (TL + EN)",
+        nativeName = "Tagalog + English · Auto-Switch",
+    )
+
+    val CODE_SWITCH_PRESETS: List<WhisperLanguage> = listOf(TAGLISH)
+
+    sealed interface LanguageSpec {
+        data object Auto : LanguageSpec
+        data class Fixed(val code: String) : LanguageSpec
+        data class CodeSwitch(val candidates: List<String>) : LanguageSpec
+    }
+
     private val languagesByCode: Map<String, WhisperLanguage> =
         ALL_LANGUAGES.associateBy { it.code.lowercase(Locale.ROOT) }
 
     val PINNED_LANGUAGES: List<WhisperLanguage> = listOf(
         AUTO_DETECT,
+        TAGLISH,
         byCode("tl")!!,
         byCode("en")!!,
     )
 
+    fun parseLanguageSpec(rawCode: String): LanguageSpec {
+        val codes = rawCode
+            .split(',')
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() && languagesByCode.containsKey(it) }
+            .distinct()
+        return when (codes.size) {
+            0 -> LanguageSpec.Auto
+            1 -> LanguageSpec.Fixed(codes[0])
+            else -> LanguageSpec.CodeSwitch(codes)
+        }
+    }
+
+    fun normalizeCode(rawCode: String): String {
+        val trimmed = rawCode.trim().lowercase(Locale.ROOT)
+        if (trimmed.isEmpty()) return ""
+        return when (val spec = parseLanguageSpec(trimmed)) {
+            LanguageSpec.Auto -> {
+                if (trimmed.contains(',')) "" else trimmed
+            }
+            is LanguageSpec.Fixed -> spec.code
+            is LanguageSpec.CodeSwitch -> spec.candidates.joinToString(",")
+        }
+    }
+
     fun byCode(code: String): WhisperLanguage? {
         val normalized = code.trim().lowercase(Locale.ROOT)
         if (normalized.isEmpty()) return AUTO_DETECT
-        return languagesByCode[normalized]
+        CODE_SWITCH_PRESETS.firstOrNull { it.code.equals(normalized, ignoreCase = true) }?.let {
+            return it
+        }
+        languagesByCode[normalized]?.let { return it }
+        if (normalized.contains(',')) {
+            val spec = parseLanguageSpec(normalized)
+            if (spec is LanguageSpec.CodeSwitch) {
+                val joinedCode = spec.candidates.joinToString(",")
+                CODE_SWITCH_PRESETS.firstOrNull { it.code == joinedCode }?.let { return it }
+                val names = spec.candidates.mapNotNull { languagesByCode[it]?.displayName }
+                val badges = spec.candidates.joinToString(" + ") { it.uppercase(Locale.ROOT) }
+                return WhisperLanguage(
+                    code = joinedCode,
+                    displayName = "${names.joinToString(" + ")} ($badges)",
+                    nativeName = "Code-Switch · Auto-Switch",
+                )
+            }
+        }
+        return null
     }
 
     fun search(query: String): List<WhisperLanguage> {
         val normalized = query.trim().lowercase(Locale.ROOT)
         if (normalized.isEmpty()) return ALL_LANGUAGES
-        return ALL_LANGUAGES.filter { lang ->
+        return (CODE_SWITCH_PRESETS + ALL_LANGUAGES).filter { lang ->
             lang.displayName.lowercase(Locale.ROOT).contains(normalized) ||
                 lang.nativeName.lowercase(Locale.ROOT).contains(normalized) ||
                 lang.code.lowercase(Locale.ROOT).contains(normalized)
@@ -148,11 +206,35 @@ object WhisperLanguages {
     fun displayNameFor(code: String): String {
         val normalized = code.trim().lowercase(Locale.ROOT)
         if (normalized.isEmpty()) return AUTO_DETECT.displayName
-        return languagesByCode[normalized]?.displayName ?: normalized.uppercase(Locale.ROOT)
+        CODE_SWITCH_PRESETS.firstOrNull { it.code == normalized }?.let { return it.displayName }
+        languagesByCode[normalized]?.let { return it.displayName }
+        if (normalized.contains(',')) {
+            val spec = parseLanguageSpec(normalized)
+            if (spec is LanguageSpec.CodeSwitch) {
+                val joinedCode = spec.candidates.joinToString(",")
+                CODE_SWITCH_PRESETS.firstOrNull { it.code == joinedCode }?.let { return it.displayName }
+                return spec.candidates.joinToString(" + ") { candidate ->
+                    languagesByCode[candidate]?.displayName ?: candidate.uppercase(Locale.ROOT)
+                }
+            }
+            if (spec is LanguageSpec.Fixed) {
+                return languagesByCode[spec.code]?.displayName ?: spec.code.uppercase(Locale.ROOT)
+            }
+            return AUTO_DETECT.displayName
+        }
+        return normalized.uppercase(Locale.ROOT)
     }
 
     fun badgeFor(code: String): String {
-        val normalized = code.trim().uppercase(Locale.ROOT)
-        return if (normalized.isEmpty()) "AUTO" else normalized
+        val normalized = code.trim().lowercase(Locale.ROOT)
+        if (normalized.isEmpty()) return "AUTO"
+        if (normalized.contains(',')) {
+            return when (val spec = parseLanguageSpec(normalized)) {
+                LanguageSpec.Auto -> "AUTO"
+                is LanguageSpec.Fixed -> spec.code.uppercase(Locale.ROOT)
+                is LanguageSpec.CodeSwitch -> spec.candidates.joinToString("/") { it.uppercase(Locale.ROOT) }
+            }
+        }
+        return normalized.uppercase(Locale.ROOT)
     }
 }

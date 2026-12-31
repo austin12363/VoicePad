@@ -11,6 +11,7 @@ data class TranscriptSegment(
     val startMs: Long,
     val endMs: Long,
     val text: String,
+    val languageCode: String = "",
 )
 
 object TranscriptSegmentCodec {

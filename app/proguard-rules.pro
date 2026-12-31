@@ -39,3 +39,12 @@
 # Application and foreground recording service
 -keep class com.voicepad.app.VoicePadApplication { *; }
 -keep class com.voicepad.app.audio.AudioRecorderService { *; }
+
+# jump3r pure-Java MP3 encoder (we use de.sciss.jump3r.mp3.* directly; lowlevel uses desktop javax.sound)
+-dontwarn javax.sound.sampled.**
+-dontwarn de.sciss.jump3r.lowlevel.**
+-dontwarn de.sciss.jump3r.Main
+
+# llama.cpp Android JNI bridge
+-keep class dev.ffmpegkit.llama.LlamaJNI { *; }
+-keep public class dev.ffmpegkit.llama.** { public *; }

@@ -131,6 +131,7 @@ fun VoicePadNavHost(
                     recorderController = appContainer.recorderController,
                     recordingRepository = appContainer.recordingRepository,
                     userPreferencesRepository = appContainer.userPreferencesRepository,
+                    modelManager = appContainer.modelManager,
                 ),
             )
             RecorderScreen(
@@ -178,8 +179,10 @@ fun VoicePadNavHost(
         composable(route = Routes.SETTINGS) {
             val viewModel: SettingsViewModel = viewModel(
                 factory = SettingsViewModel.factory(
-                    appContainer.userPreferencesRepository,
-                    appContainer.modelManager,
+                    userPreferencesRepository = appContainer.userPreferencesRepository,
+                    modelManager = appContainer.modelManager,
+                    whisperEngine = appContainer.whisperEngine,
+                    transcriptCleanerEngine = appContainer.transcriptCleanerEngine,
                 ),
             )
             SettingsScreen(

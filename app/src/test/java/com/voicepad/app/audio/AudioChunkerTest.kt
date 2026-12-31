@@ -91,6 +91,38 @@ class AudioChunkerTest {
         assertContiguousAndBounded(chunks, totalSamples)
     }
 
+    @Test
+    fun chunkByUtterances_splitsAtNaturalPauseAndCoversAllSamples() {
+        val totalSeconds = 24
+        val totalSamples = totalSeconds * sampleRate
+        val audio = FloatArray(totalSamples) { i ->
+            (0.5 * sin(2.0 * PI * 320.0 * i / sampleRate)).toFloat()
+        }
+        zeroOutWindow(audio, startMs = 5_000L, endMs = 5_600L)
+        zeroOutWindow(audio, startMs = 11_200L, endMs = 11_800L)
+        zeroOutWindow(audio, startMs = 17_400L, endMs = 18_000L)
+
+        val chunks = AudioChunker.chunkByUtterances(audio, sampleRate)
+        assertTrue("Expected at least 3 utterance chunks, got ${chunks.size}", chunks.size >= 3)
+        assertContiguousAndBounded(chunks, totalSamples, maxSamplesOverride = 15 * sampleRate)
+        assertTrue(
+            "Expected first split near 5.3s pause, got ${chunks[0].endMs}ms",
+            chunks[0].endMs in 4_900L..5_700L,
+        )
+    }
+
+    @Test
+    fun chunkByUtterances_respectsMaxDurationOnContinuousAudio() {
+        val totalSamples = 40 * sampleRate
+        val audio = FloatArray(totalSamples) { i ->
+            (0.7 * sin(2.0 * PI * 280.0 * i / sampleRate)).toFloat()
+        }
+
+        val chunks = AudioChunker.chunkByUtterances(audio, sampleRate, maxChunkSeconds = 12.0f)
+        assertTrue("Expected >= 4 chunks for 40s continuous audio", chunks.size >= 4)
+        assertContiguousAndBounded(chunks, totalSamples, maxSamplesOverride = 12 * sampleRate)
+    }
+
     private fun zeroOutWindow(samples: FloatArray, startMs: Long, endMs: Long) {
         val start = ((startMs * sampleRate) / 1000L).toInt()
         val end = ((endMs * sampleRate) / 1000L).toInt().coerceAtMost(samples.size)
@@ -99,15 +131,19 @@ class AudioChunkerTest {
         }
     }
 
-    private fun assertContiguousAndBounded(chunks: List<AudioChunk>, totalSamples: Int) {
+    private fun assertContiguousAndBounded(
+        chunks: List<AudioChunk>,
+        totalSamples: Int,
+        maxSamplesOverride: Int = maxChunkSamples,
+    ) {
         var totalCovered = 0
         for (i in chunks.indices) {
             val chunk = chunks[i]
             assertEquals(i, chunk.index)
             assertTrue("Chunk $i must be non-empty", chunk.samples.isNotEmpty())
             assertTrue(
-                "Chunk $i exceeded max samples: ${chunk.samples.size} > $maxChunkSamples",
-                chunk.samples.size <= maxChunkSamples,
+                "Chunk $i exceeded max samples: ${chunk.samples.size} > $maxSamplesOverride",
+                chunk.samples.size <= maxSamplesOverride,
             )
             if (i == 0) {
                 assertEquals(0L, chunk.startMs)

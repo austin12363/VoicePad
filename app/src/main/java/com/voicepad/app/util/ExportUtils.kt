@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
+import com.voicepad.app.audio.AudioCodec
 import com.voicepad.app.data.db.RecordingEntity
 import com.voicepad.app.data.db.TranscriptSegment
 import com.voicepad.app.model.WhisperLanguages
@@ -17,7 +18,7 @@ import java.util.Locale
 
 /**
  * Utilities for copying transcripts, exporting formatted plain-text notes, and
- * sharing `.ogg` Opus recordings through [FileProvider].
+ * sharing `.ogg` / `.m4a` / `.mp3` recordings through [FileProvider].
  */
 object ExportUtils {
 
@@ -34,7 +35,7 @@ object ExportUtils {
         clipboard.setPrimaryClip(clip)
     }
 
-    fun shareAudioOgg(
+    fun shareAudio(
         context: Context,
         recording: RecordingEntity,
     ): Result<Unit> = runCatching {
@@ -43,11 +44,12 @@ object ExportUtils {
             error("Audio file not found on device.")
         }
 
+        val codec = AudioCodec.fromFilePath(recording.filePath)
         val authority = "${context.packageName}$FILE_PROVIDER_SUFFIX"
         val contentUri = FileProvider.getUriForFile(context, authority, audioFile)
 
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "audio/ogg"
+            type = codec.mimeType
             putExtra(Intent.EXTRA_STREAM, contentUri)
             putExtra(Intent.EXTRA_SUBJECT, recording.title)
             clipData = ClipData.newRawUri(recording.title, contentUri)
@@ -62,6 +64,11 @@ object ExportUtils {
         }
         context.startActivity(chooser)
     }
+
+    fun shareAudioOgg(
+        context: Context,
+        recording: RecordingEntity,
+    ): Result<Unit> = shareAudio(context, recording)
 
     fun defaultExportTxtFileName(title: String): String =
         "VoicePad_${sanitizeFileName(title)}.txt"

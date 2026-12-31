@@ -55,40 +55,42 @@ class ModelDownloadWorker(
         SpeechRuntimeDependencies.ensureInitialized(applicationContext)
         val modelManager = SpeechRuntimeDependencies.modelManager ?: ModelManager(applicationContext)
         val forceRedownload = inputData.getBoolean(KEY_FORCE_REDOWNLOAD, false)
+        val variant = WhisperModelVariant.fromName(inputData.getString(KEY_MODEL_VARIANT))
 
         ensureNotificationChannel()
         promoteToForeground(
-            contentText = "Preparing Whisper model download…",
+            variant = variant,
+            contentText = "Preparing ${variant.shortLabel} model download…",
             progressBytes = 0L,
-            totalBytes = ModelConfig.TOTAL_MODEL_BYTES,
+            totalBytes = variant.totalBytes,
             indeterminate = true,
         )
 
         return try {
             withContext(Dispatchers.IO) {
-                val dir = ModelConfig.modelDir(applicationContext)
+                val dir = ModelConfig.modelDir(applicationContext, variant)
                 if (!dir.exists() && !dir.mkdirs()) {
                     throw IOException("Unable to create model storage directory.")
                 }
 
                 if (forceRedownload) {
-                    ModelConfig.REQUIRED_FILES.forEach { spec ->
-                        ModelConfig.modelFile(applicationContext, spec).delete()
-                        ModelConfig.partFile(applicationContext, spec).delete()
+                    variant.requiredFiles.forEach { spec ->
+                        ModelConfig.modelFile(applicationContext, spec, variant).delete()
+                        ModelConfig.partFile(applicationContext, spec, variant).delete()
                     }
                 }
 
-                val files = ModelConfig.REQUIRED_FILES
+                val files = variant.requiredFiles
                 var completedBytes = 0L
                 var usingFallback = false
 
                 files.forEachIndexed { index, spec ->
                     currentCoroutineContext().ensureActive()
-                    val finalFile = ModelConfig.modelFile(applicationContext, spec)
-                    val partFile = ModelConfig.partFile(applicationContext, spec)
+                    val finalFile = ModelConfig.modelFile(applicationContext, spec, variant)
+                    val partFile = ModelConfig.partFile(applicationContext, spec, variant)
 
                     if (!forceRedownload && finalFile.isFile && finalFile.length() == spec.expectedBytes) {
-                        emitVerifying(modelManager, spec.fileName)
+                        emitVerifying(modelManager, variant, spec.fileName)
                         val existingSha = modelManager.computeSha256(finalFile)
                         if (existingSha.equals(spec.expectedSha256, ignoreCase = true)) {
                             completedBytes += spec.expectedBytes
@@ -99,6 +101,7 @@ class ModelDownloadWorker(
 
                     usingFallback = downloadAndVerifySpec(
                         modelManager = modelManager,
+                        variant = variant,
                         spec = spec,
                         partFile = partFile,
                         finalFile = finalFile,
@@ -110,12 +113,13 @@ class ModelDownloadWorker(
                     completedBytes += spec.expectedBytes
                 }
 
+                modelManager.setActiveVariant(variant)
                 modelManager.updateDownloadState(ModelDownloadState.Ready)
                 Result.success()
             }
         } catch (e: CancellationException) {
             modelManager.updateDownloadState(
-                if (modelManager.areModelsPresent()) {
+                if (modelManager.areModelsPresent(modelManager.activeVariant)) {
                     ModelDownloadState.Ready
                 } else {
                     ModelDownloadState.Idle
@@ -123,7 +127,7 @@ class ModelDownloadWorker(
             )
             throw e
         } catch (t: Throwable) {
-            Log.e(TAG, "Model download failed", t)
+            Log.e(TAG, "Model download failed for ${variant.displayName}", t)
             val message = t.message?.takeIf { it.isNotBlank() }
                 ?: "Model download failed. Please check your connection and retry."
             modelManager.updateDownloadState(ModelDownloadState.Error(message))
@@ -133,6 +137,7 @@ class ModelDownloadWorker(
 
     private suspend fun downloadAndVerifySpec(
         modelManager: ModelManager,
+        variant: WhisperModelVariant,
         spec: ModelFileSpec,
         partFile: File,
         finalFile: File,
@@ -143,7 +148,7 @@ class ModelDownloadWorker(
     ): Boolean {
         val sources = listOf(
             ModelConfig.primaryUrl(spec.fileName) to false,
-            ModelConfig.fallbackUrl(spec.fileName) to true,
+            ModelConfig.fallbackUrl(variant, spec.fileName) to true,
         )
 
         var lastError: Throwable? = null
@@ -159,6 +164,7 @@ class ModelDownloadWorker(
             try {
                 downloadResumable(
                     modelManager = modelManager,
+                    variant = variant,
                     url = url,
                     spec = spec,
                     partFile = partFile,
@@ -169,7 +175,7 @@ class ModelDownloadWorker(
                 )
 
                 currentCoroutineContext().ensureActive()
-                emitVerifying(modelManager, spec.fileName)
+                emitVerifying(modelManager, variant, spec.fileName)
 
                 val actualSize = partFile.length()
                 if (actualSize != spec.expectedBytes) {
@@ -213,6 +219,7 @@ class ModelDownloadWorker(
 
     private suspend fun downloadResumable(
         modelManager: ModelManager,
+        variant: WhisperModelVariant,
         url: String,
         spec: ModelFileSpec,
         partFile: File,
@@ -249,6 +256,7 @@ class ModelDownloadWorker(
                     if (allowRangeRetry) {
                         downloadResumable(
                             modelManager = modelManager,
+                            variant = variant,
                             url = url,
                             spec = spec,
                             partFile = partFile,
@@ -276,6 +284,7 @@ class ModelDownloadWorker(
                 if (allowRangeRetry) {
                     downloadResumable(
                         modelManager = modelManager,
+                        variant = variant,
                         url = url,
                         spec = spec,
                         partFile = partFile,
@@ -293,7 +302,8 @@ class ModelDownloadWorker(
             var fileBytes = if (append) existingBytes else 0L
             emitDownloading(
                 modelManager = modelManager,
-                downloadedBytes = (completedBytesBefore + fileBytes).coerceAtMost(ModelConfig.TOTAL_MODEL_BYTES),
+                variant = variant,
+                downloadedBytes = (completedBytesBefore + fileBytes).coerceAtMost(variant.totalBytes),
                 currentFileName = spec.fileName,
                 fileIndex = fileIndex,
                 totalFiles = totalFiles,
@@ -318,8 +328,9 @@ class ModelDownloadWorker(
                             lastEmitMs = nowMs
                             emitDownloading(
                                 modelManager = modelManager,
+                                variant = variant,
                                 downloadedBytes = (completedBytesBefore + fileBytes)
-                                    .coerceAtMost(ModelConfig.TOTAL_MODEL_BYTES),
+                                    .coerceAtMost(variant.totalBytes),
                                 currentFileName = spec.fileName,
                                 fileIndex = fileIndex,
                                 totalFiles = totalFiles,
@@ -333,7 +344,8 @@ class ModelDownloadWorker(
 
             emitDownloading(
                 modelManager = modelManager,
-                downloadedBytes = (completedBytesBefore + fileBytes).coerceAtMost(ModelConfig.TOTAL_MODEL_BYTES),
+                variant = variant,
+                downloadedBytes = (completedBytesBefore + fileBytes).coerceAtMost(variant.totalBytes),
                 currentFileName = spec.fileName,
                 fileIndex = fileIndex,
                 totalFiles = totalFiles,
@@ -349,6 +361,7 @@ class ModelDownloadWorker(
 
     private fun emitDownloading(
         modelManager: ModelManager,
+        variant: WhisperModelVariant,
         downloadedBytes: Long,
         currentFileName: String,
         fileIndex: Int,
@@ -358,31 +371,38 @@ class ModelDownloadWorker(
         modelManager.updateDownloadState(
             ModelDownloadState.Downloading(
                 downloadedBytes = downloadedBytes,
-                totalBytes = ModelConfig.TOTAL_MODEL_BYTES,
+                totalBytes = variant.totalBytes,
                 currentFileName = currentFileName,
                 currentFileIndex = fileIndex,
                 totalFiles = totalFiles,
                 usingFallback = usingFallback,
+                variant = variant,
             ),
         )
         val progressText = buildString {
-            append(formatMbProgress(downloadedBytes, ModelConfig.TOTAL_MODEL_BYTES))
+            append(formatMbProgress(downloadedBytes, variant.totalBytes))
             if (usingFallback) append(" (mirror)")
         }
         updateNotification(
+            variant = variant,
             contentText = progressText,
             progressBytes = downloadedBytes,
-            totalBytes = ModelConfig.TOTAL_MODEL_BYTES,
+            totalBytes = variant.totalBytes,
             indeterminate = false,
         )
     }
 
-    private fun emitVerifying(modelManager: ModelManager, fileName: String) {
-        modelManager.updateDownloadState(ModelDownloadState.Verifying(fileName))
+    private fun emitVerifying(
+        modelManager: ModelManager,
+        variant: WhisperModelVariant,
+        fileName: String,
+    ) {
+        modelManager.updateDownloadState(ModelDownloadState.Verifying(fileName, variant = variant))
         updateNotification(
+            variant = variant,
             contentText = "Verifying $fileName…",
             progressBytes = 0L,
-            totalBytes = ModelConfig.TOTAL_MODEL_BYTES,
+            totalBytes = variant.totalBytes,
             indeterminate = true,
         )
     }
@@ -417,12 +437,13 @@ class ModelDownloadWorker(
     }
 
     private suspend fun promoteToForeground(
+        variant: WhisperModelVariant,
         contentText: String,
         progressBytes: Long,
         totalBytes: Long,
         indeterminate: Boolean,
     ) {
-        val notification = buildNotification(contentText, progressBytes, totalBytes, indeterminate)
+        val notification = buildNotification(variant, contentText, progressBytes, totalBytes, indeterminate)
         val foregroundInfo = ForegroundInfo(
             NOTIFICATION_ID,
             notification,
@@ -438,6 +459,7 @@ class ModelDownloadWorker(
     }
 
     private fun updateNotification(
+        variant: WhisperModelVariant,
         contentText: String,
         progressBytes: Long,
         totalBytes: Long,
@@ -446,12 +468,13 @@ class ModelDownloadWorker(
         runCatching {
             notificationManager.notify(
                 NOTIFICATION_ID,
-                buildNotification(contentText, progressBytes, totalBytes, indeterminate),
+                buildNotification(variant, contentText, progressBytes, totalBytes, indeterminate),
             )
         }
     }
 
     private fun buildNotification(
+        variant: WhisperModelVariant,
         contentText: String,
         progressBytes: Long,
         totalBytes: Long,
@@ -466,7 +489,7 @@ class ModelDownloadWorker(
         val cancelIntent = WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
         return NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Downloading Whisper model")
+            .setContentTitle("Downloading ${variant.shortLabel} model")
             .setContentText(contentText)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -480,6 +503,7 @@ class ModelDownloadWorker(
         const val NOTIFICATION_ID = 2001
         const val UNIQUE_WORK_NAME = "voicepad_model_download"
         const val KEY_FORCE_REDOWNLOAD = "force_redownload"
+        const val KEY_MODEL_VARIANT = "model_variant"
 
         private const val TAG = "ModelDownloadWorker"
         private const val CONNECT_TIMEOUT_SECONDS = 30L
@@ -490,13 +514,22 @@ class ModelDownloadWorker(
         private const val HTTP_PARTIAL_CONTENT = 206
         private const val HTTP_RANGE_NOT_SATISFIABLE = 416
 
-        fun enqueue(context: Context, forceRedownload: Boolean = false) {
+        fun enqueue(
+            context: Context,
+            variant: WhisperModelVariant = WhisperModelVariant.SMALL,
+            forceRedownload: Boolean = false,
+        ) {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(NetworkType.CONNECTED)
                 .build()
             val request = OneTimeWorkRequestBuilder<ModelDownloadWorker>()
                 .setConstraints(constraints)
-                .setInputData(workDataOf(KEY_FORCE_REDOWNLOAD to forceRedownload))
+                .setInputData(
+                    workDataOf(
+                        KEY_FORCE_REDOWNLOAD to forceRedownload,
+                        KEY_MODEL_VARIANT to variant.name,
+                    ),
+                )
                 .build()
             val policy = if (forceRedownload) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
             WorkManager.getInstance(context.applicationContext)

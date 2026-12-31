@@ -1,5 +1,6 @@
 package com.voicepad.app.ui.theme
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
@@ -164,4 +165,21 @@ val VoicePadDarkColorScheme = darkColorScheme(
     surfaceContainer = DarkSurfaceContainer,
     surfaceContainerHigh = DarkSurfaceContainerHigh,
     surfaceContainerHighest = DarkSurfaceContainerHighest,
+)
+
+/**
+ * Maps dark surfaces to true `#000000` AMOLED black with subtle pure-neutral
+ * container lifts while preserving active accent and container hues.
+ */
+fun ColorScheme.toAmoledDark(): ColorScheme = copy(
+    background = Color.Black,
+    surface = Color.Black,
+    surfaceDim = Color.Black,
+    surfaceContainerLowest = Color.Black,
+    surfaceContainerLow = Color(0xFF0A0A0A),
+    surfaceContainer = Color(0xFF121212),
+    surfaceContainerHigh = Color(0xFF1B1B1B),
+    surfaceContainerHighest = Color(0xFF242424),
+    surfaceVariant = Color(0xFF1A1A1A),
+    outlineVariant = Color(0xFF262626),
 )
