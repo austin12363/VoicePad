@@ -4,7 +4,7 @@ import java.util.Locale
 
 /**
  * Supported recording container/codec formats with safe bitrate bounds, presets,
- * sample rate selection, and size estimation helpers.
+ * sample rate selection, stereo-aware recommendations, and size estimation helpers.
  */
 enum class AudioCodec(
     val displayName: String,
@@ -49,10 +49,19 @@ enum class AudioCodec(
 
     fun clampBitrateKbps(kbps: Int): Int = kbps.coerceIn(minBitrateKbps, maxBitrateKbps)
 
-    fun captureSampleRateHz(bitrateKbps: Int): Int = when (this) {
-        OPUS -> if (bitrateKbps <= 48) 16_000 else 48_000
-        AAC -> if (bitrateKbps < 32) 16_000 else 48_000
-        MP3 -> if (bitrateKbps < 32) 16_000 else 48_000
+    fun recommendedBitrateKbps(channelCount: Int = 1): Int = when (this) {
+        OPUS -> if (channelCount >= 2) 48 else defaultBitrateKbps
+        AAC -> if (channelCount >= 2) 128 else defaultBitrateKbps
+        MP3 -> if (channelCount >= 2) 128 else defaultBitrateKbps
+    }
+
+    fun captureSampleRateHz(bitrateKbps: Int, channelCount: Int = 1): Int {
+        if (channelCount >= 2) return 48_000
+        return when (this) {
+            OPUS -> if (bitrateKbps <= 48) 16_000 else 48_000
+            AAC -> if (bitrateKbps < 32) 16_000 else 48_000
+            MP3 -> if (bitrateKbps < 32) 16_000 else 48_000
+        }
     }
 
     fun estimatedBytesPerHour(bitrateKbps: Int): Long =

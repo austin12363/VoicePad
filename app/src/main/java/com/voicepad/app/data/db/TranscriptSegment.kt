@@ -7,11 +7,19 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
 @Serializable
+data class WordTiming(
+    val startMs: Long,
+    val endMs: Long,
+)
+
+@Serializable
 data class TranscriptSegment(
     val startMs: Long,
     val endMs: Long,
     val text: String,
     val languageCode: String = "",
+    val speakerLabel: String? = null,
+    val wordTimings: List<WordTiming> = emptyList(),
 )
 
 object TranscriptSegmentCodec {
@@ -36,11 +44,26 @@ object TranscriptSegmentCodec {
         }
     }
 
-    fun buildFullTranscript(segments: List<TranscriptSegment>): String =
-        segments
-            .map { it.text.trim() }
-            .filter { it.isNotEmpty() }
-            .joinToString(separator = "\n\n")
+    fun buildFullTranscript(segments: List<TranscriptSegment>): String {
+        val nonBlank = segments.filter { it.text.trim().isNotEmpty() }
+        if (nonBlank.isEmpty()) return ""
+        val hasSpeakers = nonBlank.any { !it.speakerLabel.isNullOrBlank() }
+        if (!hasSpeakers) {
+            return nonBlank.joinToString(separator = "\n\n") { it.text.trim() }
+        }
+        var lastSpeaker: String? = null
+        return nonBlank.joinToString(separator = "\n\n") { segment ->
+            val cleanText = segment.text.trim()
+            val label = segment.speakerLabel?.trim()?.takeIf { it.isNotEmpty() }
+            if (label != null && label != lastSpeaker) {
+                lastSpeaker = label
+                "$label: $cleanText"
+            } else {
+                lastSpeaker = label ?: lastSpeaker
+                cleanText
+            }
+        }
+    }
 
     fun encodeWaveformPeaks(peaks: List<Float>): String =
         json.encodeToString(peaksSerializer, peaks)

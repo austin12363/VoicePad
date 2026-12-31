@@ -21,9 +21,12 @@ import com.voicepad.app.audio.AudioResampler
 import com.voicepad.app.audio.OpusToPcmDecoder
 import com.voicepad.app.data.db.TranscriptSegment
 import com.voicepad.app.data.db.TranscriptionStatus
+import com.voicepad.app.data.db.buildFullTranscript
 import com.voicepad.app.data.prefs.UserPreferencesRepository
 import com.voicepad.app.model.DeviceTier
 import com.voicepad.app.model.WhisperLanguages
+import com.voicepad.app.util.TitleGenerator
+import com.voicepad.app.util.WordTimingEstimator
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -59,11 +62,13 @@ class TranscriptionWorker(
             ?: return Result.failure()
         val whisperEngine = SpeechRuntimeDependencies.whisperEngine
             ?: return Result.failure()
+        val speakerDiarizer = SpeechRuntimeDependencies.speakerDiarizerEngine
 
         val capabilities = modelManager.deviceCapabilities
         val prefs = runCatching {
             UserPreferencesRepository(applicationContext).preferencesFlow.first()
         }.getOrNull()
+        val tuning = prefs?.whisperTuning ?: WhisperTuningConfig()
         val targetVariant = prefs?.resolvedWhisperVariant(capabilities)
             ?: modelManager.activeVariant
         modelManager.setActiveVariant(targetVariant)
@@ -113,7 +118,7 @@ class TranscriptionWorker(
 
             currentCoroutineContext().ensureActive()
             val isLowRamTier = capabilities.tier == DeviceTier.ENTRY_LOW_RAM
-            val chunks = loadResampledChunks(audioFile)
+            val chunks = loadResampledChunks(audioFile, tuning)
             currentCoroutineContext().ensureActive()
 
             if (chunks.isEmpty()) {
@@ -127,54 +132,116 @@ class TranscriptionWorker(
                 return Result.success()
             }
 
+            val speakerClusterer = if (
+                tuning.speakerIdentificationEnabled &&
+                speakerDiarizer != null &&
+                speakerDiarizer.isModelPresent()
+            ) {
+                SpeakerClusterer(similarityThreshold = tuning.speakerSensitivityThreshold)
+            } else {
+                null
+            }
+
             val segments = mutableListOf<TranscriptSegment>()
             val detectedLanguageCounts = linkedMapOf<String, Int>()
             val totalChunks = chunks.size
 
-            for (i in chunks.indices) {
-                currentCoroutineContext().ensureActive()
-                val chunk = chunks[i] ?: continue
-                repository.updateTranscriptionProgress(
-                    id = recordingId,
-                    status = TranscriptionStatus.TRANSCRIBING,
-                    progressChunk = chunk.index,
-                    totalChunks = totalChunks,
-                    errorMessage = null,
-                )
-                updateNotification(
-                    title = recording.title,
-                    contentText = "Transcribing part ${chunk.index + 1} of $totalChunks…",
-                    progress = chunk.index,
-                    max = totalChunks,
-                    indeterminate = false,
-                )
+            try {
+                for (i in chunks.indices) {
+                    currentCoroutineContext().ensureActive()
+                    val chunk = chunks[i] ?: continue
+                    val displayPart = i + 1
 
-                val chunkResult = whisperEngine.transcribeChunk(
-                    samples16k = chunk.samples,
-                    language = requestedLanguage,
-                    task = requestedTask,
-                    variant = targetVariant,
-                )
-
-                // Release PCM chunk array immediately on low-RAM devices to keep heap flat.
-                if (isLowRamTier) {
-                    chunks[i] = null
-                }
-
-                if (
-                    chunkResult.text.isNotBlank() &&
-                    !WhisperEngine.isLikelyHallucination(chunkResult.text)
-                ) {
-                    segments += TranscriptSegment(
-                        startMs = chunk.startMs,
-                        endMs = chunk.endMs,
-                        text = chunkResult.text,
-                        languageCode = chunkResult.detectedLanguage,
+                    repository.updateTranscriptionProgress(
+                        id = recordingId,
+                        status = TranscriptionStatus.TRANSCRIBING,
+                        progressChunk = displayPart,
+                        totalChunks = totalChunks,
+                        errorMessage = null,
                     )
-                    if (chunkResult.detectedLanguage.isNotBlank()) {
-                        detectedLanguageCounts[chunkResult.detectedLanguage] =
-                            (detectedLanguageCounts[chunkResult.detectedLanguage] ?: 0) + 1
+                    updateNotification(
+                        title = recording.title,
+                        contentText = "Transcribing part $displayPart of $totalChunks…",
+                        progress = displayPart - 1,
+                        max = totalChunks,
+                        indeterminate = false,
+                    )
+
+                    val chunkResult = whisperEngine.transcribeChunk(
+                        samples16k = chunk.samples,
+                        language = requestedLanguage,
+                        task = requestedTask,
+                        variant = targetVariant,
+                        tuning = tuning,
+                    )
+
+                    val keepText = chunkResult.text.isNotBlank() && (
+                        !tuning.filterHallucinations ||
+                            !WhisperEngine.isLikelyHallucination(chunkResult.text)
+                        )
+
+                    val speakerLabel = if (keepText && speakerClusterer != null && speakerDiarizer != null) {
+                        val embedding = runCatching {
+                            speakerDiarizer.extractEmbedding(chunk.samples)
+                        }.getOrNull()
+                        if (embedding != null && embedding.isNotEmpty()) {
+                            SpeakerClusterer.speakerDisplayLabel(
+                                speakerClusterer.assignSpeaker(embedding),
+                            )
+                        } else {
+                            null
+                        }
+                    } else {
+                        null
                     }
+
+                    val alignedTiming = if (keepText) {
+                        WordTimingEstimator.alignWordsWithAudio(
+                            segmentText = chunkResult.text,
+                            samples16k = chunk.samples,
+                            chunkStartMs = chunk.startMs,
+                            chunkEndMs = chunk.endMs,
+                        )
+                    } else {
+                        null
+                    }
+
+                    // Release PCM chunk array immediately on low-RAM devices to keep heap flat.
+                    if (isLowRamTier) {
+                        chunks[i] = null
+                    }
+
+                    if (keepText && alignedTiming != null) {
+                        segments += TranscriptSegment(
+                            startMs = alignedTiming.trimmedStartMs,
+                            endMs = alignedTiming.trimmedEndMs,
+                            text = chunkResult.text,
+                            languageCode = chunkResult.detectedLanguage,
+                            speakerLabel = speakerLabel,
+                            wordTimings = alignedTiming.wordTimings,
+                        )
+                        if (chunkResult.detectedLanguage.isNotBlank()) {
+                            detectedLanguageCounts[chunkResult.detectedLanguage] =
+                                (detectedLanguageCounts[chunkResult.detectedLanguage] ?: 0) + 1
+                        }
+                        val partialLanguage = when (requestedSpec) {
+                            is WhisperLanguages.LanguageSpec.CodeSwitch -> requestedLanguage
+                            is WhisperLanguages.LanguageSpec.Fixed -> requestedSpec.code
+                            WhisperLanguages.LanguageSpec.Auto -> resolveAutoLanguageCode(detectedLanguageCounts)
+                        }
+                        // Stream each completed chunk immediately to Room so DetailScreen reveals it live.
+                        repository.updatePartialTranscript(
+                            id = recordingId,
+                            segments = segments.toList(),
+                            languageCode = partialLanguage,
+                            progressChunk = displayPart,
+                            totalChunks = totalChunks,
+                        )
+                    }
+                }
+            } finally {
+                if (speakerDiarizer != null && speakerClusterer != null) {
+                    runCatching { speakerDiarizer.release() }
                 }
             }
 
@@ -194,6 +261,25 @@ class TranscriptionWorker(
                 languageCode = resolvedLanguage,
                 task = requestedTask,
             )
+
+            if (prefs?.autoTitleFromTranscript != false && !recording.isTitleUserEdited) {
+                val fullText = buildFullTranscript(segments)
+                val headline = TitleGenerator.deriveHeadlineFromTranscript(fullText)
+                if (!headline.isNullOrBlank()) {
+                    repository.applyAutoTitleIfNotUserEdited(recordingId, headline)
+                }
+                if (prefs?.useAiTitleGenerator == true && fullText.isNotBlank()) {
+                    val aiTitleEngine = SpeechRuntimeDependencies.aiTitleEngine
+                    if (aiTitleEngine != null && aiTitleEngine.isModelPresent()) {
+                        val aiTitle = runCatching {
+                            aiTitleEngine.generateTitle(fullText, whisperEngine)
+                        }.getOrNull()
+                        if (!aiTitle.isNullOrBlank()) {
+                            repository.applyAutoTitleIfNotUserEdited(recordingId, aiTitle)
+                        }
+                    }
+                }
+            }
             Result.success()
         } catch (e: CancellationException) {
             throw e
@@ -216,14 +302,22 @@ class TranscriptionWorker(
 
     /**
      * Scopes the full decoded audio buffer and resampled 16 kHz buffer separately so
-     * they can be reclaimed immediately once sliced into `<= 15s` utterance chunks.
+     * they can be reclaimed immediately once sliced into utterance chunks.
      */
-    private fun loadResampledChunks(audioFile: File): MutableList<AudioChunk?> {
+    private fun loadResampledChunks(
+        audioFile: File,
+        tuning: WhisperTuningConfig,
+    ): MutableList<AudioChunk?> {
         val samples16k = run {
             val decoded = OpusToPcmDecoder.decodeOggOpus(audioFile)
             AudioResampler.resampleTo16kHz(decoded.samples, decoded.sampleRate)
         }
-        return AudioChunker.chunkByUtterances(samples16k).toMutableList()
+        return AudioChunker.chunkByUtterances(
+            samples16k = samples16k,
+            targetChunkSeconds = tuning.targetChunkSeconds,
+            maxChunkSeconds = tuning.maxChunkSeconds,
+            pauseMs = tuning.pauseMs,
+        ).toMutableList()
     }
 
     private fun ensureNotificationChannel() {

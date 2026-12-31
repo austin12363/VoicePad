@@ -110,7 +110,7 @@ fun TranscriptionStatusBadge(
         TranscriptionStatus.QUEUED -> "Queued"
         TranscriptionStatus.TRANSCRIBING -> {
             if (totalChunks > 0) {
-                "Transcribing ${progressChunk.coerceIn(0, totalChunks)}/$totalChunks"
+                "Transcribing ${progressChunk.coerceIn(1, totalChunks)}/$totalChunks"
             } else {
                 "Transcribing"
             }

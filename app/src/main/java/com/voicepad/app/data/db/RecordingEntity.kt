@@ -1,9 +1,14 @@
 package com.voicepad.app.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "recordings")
+@Entity(
+    tableName = "recordings",
+    indices = [Index(value = ["groupId"])],
+)
 data class RecordingEntity(
     @PrimaryKey val id: String,
     val title: String,
@@ -21,4 +26,9 @@ data class RecordingEntity(
     val segmentsJson: String = "[]",
     val isTranscriptEdited: Boolean = false,
     val waveformPeaksJson: String = "[]",
+    val groupId: String? = null,
+    @ColumnInfo(defaultValue = "0")
+    val isTitleUserEdited: Boolean = false,
+    @ColumnInfo(defaultValue = "1")
+    val channelCount: Int = 1,
 )

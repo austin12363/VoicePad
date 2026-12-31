@@ -32,6 +32,14 @@ class AudioCodecTest {
 
         assertEquals(16_000, AudioCodec.MP3.captureSampleRateHz(24))
         assertEquals(48_000, AudioCodec.MP3.captureSampleRateHz(128))
+
+        assertEquals(48_000, AudioCodec.OPUS.captureSampleRateHz(24, channelCount = 2))
+        assertEquals(48_000, AudioCodec.AAC.captureSampleRateHz(24, channelCount = 2))
+        assertEquals(48_000, AudioCodec.MP3.captureSampleRateHz(24, channelCount = 2))
+
+        assertEquals(48, AudioCodec.OPUS.recommendedBitrateKbps(channelCount = 2))
+        assertEquals(128, AudioCodec.AAC.recommendedBitrateKbps(channelCount = 2))
+        assertEquals(128, AudioCodec.MP3.recommendedBitrateKbps(channelCount = 2))
     }
 
     @Test

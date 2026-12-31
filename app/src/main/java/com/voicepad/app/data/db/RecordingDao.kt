@@ -26,8 +26,17 @@ interface RecordingDao {
     @Upsert
     suspend fun upsert(entity: RecordingEntity)
 
-    @Query("UPDATE recordings SET title = :title WHERE id = :id")
+    @Query("UPDATE recordings SET title = :title, isTitleUserEdited = 1 WHERE id = :id")
     suspend fun updateTitle(id: String, title: String)
+
+    @Query("UPDATE recordings SET title = :title WHERE id = :id AND isTitleUserEdited = 0")
+    suspend fun updateAutoTitle(id: String, title: String)
+
+    @Query("UPDATE recordings SET groupId = :groupId WHERE id IN (:ids)")
+    suspend fun updateGroupForIds(ids: List<String>, groupId: String?)
+
+    @Query("UPDATE recordings SET groupId = NULL WHERE groupId = :groupId")
+    suspend fun clearGroupReferences(groupId: String)
 
     @Query(
         "UPDATE recordings " +
@@ -40,6 +49,22 @@ interface RecordingDao {
         progressChunk: Int,
         totalChunks: Int,
         errorMessage: String?,
+    )
+
+    @Query(
+        "UPDATE recordings " +
+            "SET fullTranscript = :fullTranscript, segmentsJson = :segmentsJson, languageCode = :languageCode, " +
+            "progressChunk = :progressChunk, totalChunks = :totalChunks, status = :status, errorMessage = NULL " +
+            "WHERE id = :id",
+    )
+    suspend fun updatePartialTranscript(
+        id: String,
+        fullTranscript: String,
+        segmentsJson: String,
+        languageCode: String,
+        progressChunk: Int,
+        totalChunks: Int,
+        status: TranscriptionStatus = TranscriptionStatus.TRANSCRIBING,
     )
 
     @Query(

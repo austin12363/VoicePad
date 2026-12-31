@@ -9,20 +9,24 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -33,8 +37,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,8 +46,11 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -52,6 +58,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -77,19 +86,25 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.voicepad.app.audio.RecorderPhase
 import com.voicepad.app.data.prefs.UserPreferencesRepository
 import com.voicepad.app.model.WhisperLanguages
-import com.voicepad.app.ui.components.FileSizePill
 import com.voicepad.app.ui.components.LanguageSelectorBottomSheet
 import com.voicepad.app.ui.components.LiveWaveformVisualizer
 import com.voicepad.app.ui.components.MorphingRecordButton
+import com.voicepad.app.ui.components.SHARED_RECORDER_DOT
+import com.voicepad.app.ui.components.SHARED_RECORDER_SURFACE
+import com.voicepad.app.ui.components.SHARED_RECORDER_TIMER
+import com.voicepad.app.ui.components.SHARED_RECORDER_WAVEFORM
 import com.voicepad.app.ui.theme.VoicePadTabularStyles
 import com.voicepad.app.util.formatTimerTenths
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RecorderScreen(
     viewModel: RecorderViewModel,
     onMinimizeOrBack: () -> Unit,
     onSaved: (recordingId: String) -> Unit,
     modifier: Modifier = Modifier,
+    sharedTransitionScope: SharedTransitionScope? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -99,6 +114,7 @@ fun RecorderScreen(
     val selectedTask by viewModel.selectedTask.collectAsStateWithLifecycle()
     val audioCodec by viewModel.audioCodec.collectAsStateWithLifecycle()
     val bitrateKbps by viewModel.bitrateKbps.collectAsStateWithLifecycle()
+    val preferredChannels by viewModel.channelCount.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
 
     var hasMicPermission by remember {
@@ -110,6 +126,7 @@ fun RecorderScreen(
         )
     }
     var permissionDeniedOnce by remember { mutableStateOf(false) }
+    var showLanguagePopover by remember { mutableStateOf(false) }
     var showLanguageSheet by remember { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
 
@@ -150,10 +167,9 @@ fun RecorderScreen(
 
     val isSessionActive = session.phase != RecorderPhase.IDLE
 
-    // Minimizes cleanly back to Library while keeping active recording in the floating popup.
-    BackHandler(enabled = !isSaving) {
-        onMinimizeOrBack()
-    }
+    // Only block system back while actively finalizing a save so native Android predictive
+    // back smoothly shrinks this screen right back into the floating Library mini-recorder.
+    BackHandler(enabled = isSaving) {}
 
     val taskLabel = if (selectedTask == UserPreferencesRepository.TASK_TRANSLATE) {
         "Translate"
@@ -162,9 +178,40 @@ fun RecorderScreen(
     }
     val displayedCodec = if (isSessionActive) session.audioCodec else audioCodec
     val displayedBitrate = if (isSessionActive) session.bitrateKbps else bitrateKbps
+    val displayedChannels = if (isSessionActive) session.channelCount else preferredChannels
+    val normalizedLang = WhisperLanguages.normalizeCode(selectedLanguage)
+
+    val boundsSpring = spring<androidx.compose.ui.geometry.Rect>(dampingRatio = 0.84f, stiffness = 380f)
+    val sharedSurfaceModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+        with(sharedTransitionScope) {
+            Modifier.sharedBounds(
+                sharedContentState = rememberSharedContentState(key = SHARED_RECORDER_SURFACE),
+                animatedVisibilityScope = animatedVisibilityScope,
+                boundsTransform = { _, _ -> boundsSpring },
+                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+            )
+        }
+    } else {
+        Modifier
+    }
+    @Composable
+    fun sharedElementModifier(key: String): Modifier =
+        if (sharedTransitionScope != null && animatedVisibilityScope != null) {
+            with(sharedTransitionScope) {
+                Modifier.sharedElement(
+                    sharedContentState = rememberSharedContentState(key = key),
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    boundsTransform = { _, _ -> boundsSpring },
+                )
+            }
+        } else {
+            Modifier
+        }
 
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .then(sharedSurfaceModifier),
         containerColor = MaterialTheme.colorScheme.surface,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { innerPadding ->
@@ -173,7 +220,7 @@ fun RecorderScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            // Top bar: minimize/back + language/task selector pill
+            // Top bar: minimize/back + upper-right language/task pill with quick-pill popover
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -197,32 +244,123 @@ fun RecorderScreen(
                     )
                 }
 
-                Surface(
-                    onClick = { showLanguageSheet = true },
-                    enabled = !isSaving,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 13.dp, end = 9.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                Box {
+                    Surface(
+                        onClick = { showLanguagePopover = true },
+                        enabled = !isSaving,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 0.dp,
+                        tonalElevation = 0.dp,
                     ) {
-                        Text(
-                            text = "${WhisperLanguages.badgeFor(selectedLanguage)} · $taskLabel",
-                            style = VoicePadTabularStyles.monoBadge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Change language or task",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
+                        Row(
+                            modifier = Modifier.padding(start = 13.dp, end = 9.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Text(
+                                text = "${WhisperLanguages.badgeFor(selectedLanguage)} · $taskLabel",
+                                style = VoicePadTabularStyles.monoBadge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Change language or task",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+
+                    DropdownMenu(
+                        expanded = showLanguagePopover,
+                        onDismissRequest = { showLanguagePopover = false },
+                        shape = RoundedCornerShape(24.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .widthIn(min = 248.dp, max = 288.dp)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "LANGUAGE",
+                                style = VoicePadTabularStyles.monoBadge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                QUICK_LANGUAGE_OPTIONS.forEach { (code, label) ->
+                                    val isSelected = normalizedLang == code
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = {
+                                            viewModel.selectLanguageAndTask(code, selectedTask)
+                                        },
+                                        shape = CircleShape,
+                                        modifier = Modifier.height(34.dp),
+                                        label = {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1,
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        ),
+                                    )
+                                }
+                            }
+
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                val tasks = listOf(
+                                    UserPreferencesRepository.TASK_TRANSCRIBE to "Transcribe",
+                                    UserPreferencesRepository.TASK_TRANSLATE to "Translate",
+                                )
+                                tasks.forEachIndexed { idx, (taskCode, label) ->
+                                    SegmentedButton(
+                                        selected = selectedTask == taskCode,
+                                        onClick = { viewModel.selectLanguageAndTask(selectedLanguage, taskCode) },
+                                        shape = SegmentedButtonDefaults.itemShape(idx, tasks.size),
+                                        icon = {},
+                                        colors = SegmentedButtonDefaults.colors(
+                                            activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        ),
+                                        label = {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1,
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        DropdownMenuItem(
+                            text = { Text("All 99+ languages…", style = MaterialTheme.typography.bodyMedium) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Translate, null, modifier = Modifier.size(18.dp))
+                            },
+                            onClick = {
+                                showLanguagePopover = false
+                                showLanguageSheet = true
+                            },
                         )
                     }
                 }
@@ -262,7 +400,7 @@ fun RecorderScreen(
                 )
             }
 
-            // Clean centered studio waveform canvas
+            // Spacious centered studio waveform canvas (no approx file size pill, no mid-screen chip clutter)
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -273,6 +411,7 @@ fun RecorderScreen(
                 RecorderStatusCaption(
                     phase = session.phase,
                     isSaving = isSaving,
+                    dotModifier = sharedElementModifier(SHARED_RECORDER_DOT),
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -286,15 +425,39 @@ fun RecorderScreen(
                         MaterialTheme.colorScheme.onSurface
                     },
                     maxLines = 1,
+                    modifier = sharedElementModifier(SHARED_RECORDER_TIMER),
                 )
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 Row(
-                    modifier = Modifier.height(28.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (displayedChannels >= 2) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 0.dp,
+                        tonalElevation = 0.dp,
+                    ) {
+                        Text(
+                            text = if (displayedChannels >= 2) "STEREO" else "MONO",
+                            style = VoicePadTabularStyles.monoBadge,
+                            color = if (displayedChannels >= 2) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        )
+                    }
+
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -310,117 +473,74 @@ fun RecorderScreen(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                         )
                     }
-
-                    AnimatedVisibility(
-                        visible = isSessionActive,
-                        enter = fadeIn(tween(180)),
-                        exit = fadeOut(tween(140)),
-                    ) {
-                        FileSizePill(
-                            bytes = session.estimatedFileSizeBytes,
-                            prefix = "~",
-                        )
-                    }
                 }
 
-                Spacer(modifier = Modifier.height(20.dp))
-
-                QuickLanguageSwitchRow(
-                    selectedLanguageCode = selectedLanguage,
-                    enabled = !isSaving,
-                    onSelectLanguage = { code ->
-                        viewModel.selectLanguageAndTask(code, selectedTask)
-                    },
-                )
-
-                Spacer(modifier = Modifier.height(28.dp))
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 20.dp),
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
+                Spacer(modifier = Modifier.height(32.dp))
 
                 LiveWaveformVisualizer(
                     bars = session.liveWaveformBars,
                     isRecording = session.phase == RecorderPhase.RECORDING,
-                    modifier = Modifier
+                    modifier = sharedElementModifier(SHARED_RECORDER_WAVEFORM)
                         .fillMaxWidth()
-                        .height(160.dp)
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                )
-
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 20.dp),
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant,
+                        .height(184.dp)
+                        .padding(horizontal = 20.dp),
                 )
             }
 
-            // Bottom transport dock
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shadowElevation = 0.dp,
-                tonalElevation = 0.dp,
+            // Revamped floating Material 3 Expressive capsule transport dock
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp)
+                    .padding(bottom = 18.dp, top = 8.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    HorizontalDivider(
-                        thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant,
-                    )
+                Surface(
+                    shape = RoundedCornerShape(38.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp,
+                ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 24.dp, vertical = 22.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.CenterStart,
+                        val discardEnabled = isSessionActive && !isSaving
+                        Surface(
+                            onClick = { showDiscardDialog = true },
+                            enabled = discardEnabled,
+                            modifier = Modifier.size(56.dp),
+                            shape = CircleShape,
+                            color = if (discardEnabled) {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f)
+                            },
+                            shadowElevation = 0.dp,
+                            tonalElevation = 0.dp,
                         ) {
-                            val discardEnabled = isSessionActive && !isSaving
-                            Surface(
-                                onClick = { showDiscardDialog = true },
-                                enabled = discardEnabled,
-                                modifier = Modifier.size(52.dp),
-                                shape = CircleShape,
-                                color = if (discardEnabled) {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerLow
-                                },
-                                border = BorderStroke(
-                                    width = 1.dp,
-                                    color = if (discardEnabled) {
-                                        MaterialTheme.colorScheme.outlineVariant
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = "Discard recording",
+                                    tint = if (discardEnabled) {
+                                        MaterialTheme.colorScheme.error
                                     } else {
-                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
                                     },
-                                ),
-                                shadowElevation = 0.dp,
-                                tonalElevation = 0.dp,
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = "Discard recording",
-                                        tint = if (discardEnabled) {
-                                            MaterialTheme.colorScheme.onSurface
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                        },
-                                        modifier = Modifier.size(22.dp),
-                                    )
-                                }
+                                    modifier = Modifier.size(22.dp),
+                                )
                             }
                         }
 
                         MorphingRecordButton(
                             isRecording = session.phase == RecorderPhase.RECORDING,
                             enabled = !isSaving,
-                            size = 88.dp,
+                            size = 64.dp,
+                            widthWhenActive = 88.dp,
                             onClick = {
                                 if (session.phase == RecorderPhase.IDLE && !hasMicPermission) {
                                     micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -430,62 +550,52 @@ fun RecorderScreen(
                             },
                         )
 
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.CenterEnd,
+                        val saveEnabled = isSessionActive && !isSaving
+                        Surface(
+                            onClick = viewModel::saveRecording,
+                            enabled = saveEnabled,
+                            modifier = Modifier.height(56.dp),
+                            shape = CircleShape,
+                            color = if (saveEnabled) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f)
+                            },
+                            shadowElevation = 0.dp,
+                            tonalElevation = 0.dp,
                         ) {
-                            val saveEnabled = isSessionActive && !isSaving
-                            Surface(
-                                onClick = viewModel::saveRecording,
-                                enabled = saveEnabled,
-                                modifier = Modifier.height(52.dp),
-                                shape = CircleShape,
-                                color = if (saveEnabled) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                },
-                                border = if (saveEnabled) {
-                                    null
-                                } else {
-                                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                                },
-                                shadowElevation = 0.dp,
-                                tonalElevation = 0.dp,
+                            Row(
+                                modifier = Modifier.padding(horizontal = 20.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 20.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    if (isSaving) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.primary,
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = "Save recording",
-                                            tint = if (saveEnabled) {
-                                                MaterialTheme.colorScheme.onPrimary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-                                            },
-                                            modifier = Modifier.size(20.dp),
-                                        )
-                                        Text(
-                                            text = "Done",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = if (saveEnabled) {
-                                                MaterialTheme.colorScheme.onPrimary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                            },
-                                            maxLines = 1,
-                                        )
-                                    }
+                                if (isSaving) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = "Save recording",
+                                        tint = if (saveEnabled) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                                        },
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Text(
+                                        text = "Done",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (saveEnabled) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                        },
+                                        maxLines = 1,
+                                    )
                                 }
                             }
                         }
@@ -552,56 +662,10 @@ fun RecorderScreen(
 }
 
 @Composable
-private fun QuickLanguageSwitchRow(
-    selectedLanguageCode: String,
-    enabled: Boolean,
-    onSelectLanguage: (String) -> Unit,
-) {
-    val normalized = WhisperLanguages.normalizeCode(selectedLanguageCode)
-    Row(
-        modifier = Modifier
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        QUICK_LANGUAGE_OPTIONS.forEach { (code, label) ->
-            val isSelected = normalized == code
-            FilterChip(
-                selected = isSelected,
-                enabled = enabled,
-                onClick = { onSelectLanguage(code) },
-                shape = CircleShape,
-                label = {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                    )
-                },
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = enabled,
-                    selected = isSelected,
-                    borderColor = MaterialTheme.colorScheme.outlineVariant,
-                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                    borderWidth = 1.dp,
-                    selectedBorderWidth = 1.dp,
-                ),
-                colors = FilterChipDefaults.filterChipColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
-            )
-        }
-    }
-}
-
-@Composable
 private fun RecorderStatusCaption(
     phase: RecorderPhase,
     isSaving: Boolean,
+    dotModifier: Modifier = Modifier,
 ) {
     val dotAlpha = if (phase == RecorderPhase.RECORDING && !isSaving) {
         val transition = rememberInfiniteTransition(label = "rec_indicator")
@@ -632,7 +696,7 @@ private fun RecorderStatusCaption(
     ) {
         if (phase == RecorderPhase.RECORDING && !isSaving) {
             Box(
-                modifier = Modifier
+                modifier = dotModifier
                     .size(8.dp)
                     .graphicsLayer { alpha = dotAlpha }
                     .clip(CircleShape)

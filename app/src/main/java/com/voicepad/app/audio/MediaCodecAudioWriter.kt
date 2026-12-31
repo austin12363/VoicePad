@@ -10,14 +10,18 @@ import java.nio.ByteOrder
 
 /**
  * Hardware/platform [MediaCodec] + [MediaMuxer] streaming encoder supporting
- * Ogg/Opus (`.ogg`) and MP4/AAC-LC (`.m4a`) from mono 16-bit PCM input.
+ * Ogg/Opus (`.ogg`) and MP4/AAC-LC (`.m4a`) from mono or interleaved stereo 16-bit PCM input.
  */
 class MediaCodecAudioWriter(
     private val codec: AudioCodec,
     override val outputFile: File,
     override val sampleRateHz: Int,
     override val bitrateKbps: Int,
+    channelCount: Int = 1,
 ) : AudioFileWriter {
+
+    override val channelCount: Int = channelCount.coerceIn(1, 2)
+    private val bytesPerFrame: Int = this.channelCount * 2
 
     private val mediaCodec: MediaCodec
     private val muxer: MediaMuxer
@@ -42,8 +46,8 @@ class MediaCodecAudioWriter(
             AudioCodec.MP3 -> error("Unsupported codec: $codec")
         }
 
-        val maxInputBytes = maxOf(16_384, (sampleRateHz / 5) * 2)
-        val format = MediaFormat.createAudioFormat(mime, sampleRateHz, CHANNEL_COUNT).apply {
+        val maxInputBytes = maxOf(16_384, (sampleRateHz / 5) * bytesPerFrame)
+        val format = MediaFormat.createAudioFormat(mime, sampleRateHz, this.channelCount).apply {
             setInteger(MediaFormat.KEY_BIT_RATE, bitrateKbps * 1_000)
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxInputBytes)
             if (codec == AudioCodec.AAC) {
@@ -90,13 +94,14 @@ class MediaCodecAudioWriter(
 
     override fun writePcm(samples: ShortArray, count: Int) {
         if (closed || count <= 0) return
-        val safeCount = count.coerceAtMost(samples.size)
-        val totalBytes = safeCount * 2
+        val alignedCount = (count.coerceAtMost(samples.size) / channelCount) * channelCount
+        if (alignedCount <= 0) return
+        val totalBytes = alignedCount * 2
         if (pcmByteScratch.size < totalBytes) {
             pcmByteScratch = ByteArray(totalBytes)
         }
         // Encode 16-bit PCM shorts in little-endian order.
-        for (i in 0 until safeCount) {
+        for (i in 0 until alignedCount) {
             val s = samples[i].toInt()
             pcmByteScratch[i * 2] = (s and 0xFF).toByte()
             pcmByteScratch[i * 2 + 1] = ((s ushr 8) and 0xFF).toByte()
@@ -117,9 +122,9 @@ class MediaCodecAudioWriter(
 
             inputBuffer.clear()
             inputBuffer.order(ByteOrder.LITTLE_ENDIAN)
-            // Always round down to an even byte boundary so PCM samples are never split.
+            // Always align down to whole PCM frames (2 bytes mono, 4 bytes stereo) so L/R never split.
             val remainingBytes = totalBytes - byteOffset
-            val chunkBytes = minOf(remainingBytes, inputBuffer.remaining()) and 1.inv()
+            val chunkBytes = (minOf(remainingBytes, inputBuffer.remaining()) / bytesPerFrame) * bytesPerFrame
             if (chunkBytes <= 0) {
                 mediaCodec.queueInputBuffer(inputIndex, 0, 0, currentPtsUs(), 0)
                 continue
@@ -129,7 +134,7 @@ class MediaCodecAudioWriter(
             inputBuffer.put(pcmByteScratch, byteOffset, chunkBytes)
             mediaCodec.queueInputBuffer(inputIndex, 0, chunkBytes, ptsUs, 0)
             byteOffset += chunkBytes
-            totalFramesSubmitted += (chunkBytes / 2).toLong()
+            totalFramesSubmitted += (chunkBytes / bytesPerFrame).toLong()
         }
         drainOutput(timeoutUs = 0L, stopOnEos = false)
     }
@@ -237,7 +242,6 @@ class MediaCodecAudioWriter(
         (totalFramesSubmitted * 1_000_000L) / sampleRateHz.coerceAtLeast(1)
 
     companion object {
-        private const val CHANNEL_COUNT = 1
         private const val TIMEOUT_US = 10_000L
         private const val MAX_EOS_QUEUE_RETRIES = 200
         private const val MAX_EOS_DRAIN_POLLS = 500

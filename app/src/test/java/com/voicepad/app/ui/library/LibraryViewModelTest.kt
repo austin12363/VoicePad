@@ -162,7 +162,30 @@ class LibraryViewModelTest {
 
         override suspend fun updateTitle(id: String, title: String) {
             val existing = items.value[id] ?: return
-            items.value = items.value.toMutableMap().apply { put(id, existing.copy(title = title)) }
+            items.value = items.value.toMutableMap().apply {
+                put(id, existing.copy(title = title, isTitleUserEdited = true))
+            }
+        }
+
+        override suspend fun updateAutoTitle(id: String, title: String) {
+            val existing = items.value[id] ?: return
+            if (!existing.isTitleUserEdited) {
+                items.value = items.value.toMutableMap().apply { put(id, existing.copy(title = title)) }
+            }
+        }
+
+        override suspend fun updateGroupForIds(ids: List<String>, groupId: String?) {
+            items.value = items.value.toMutableMap().apply {
+                ids.forEach { id ->
+                    this[id]?.let { put(id, it.copy(groupId = groupId)) }
+                }
+            }
+        }
+
+        override suspend fun clearGroupReferences(groupId: String) {
+            items.value = items.value.mapValues { (_, entity) ->
+                if (entity.groupId == groupId) entity.copy(groupId = null) else entity
+            }.toMutableMap()
         }
 
         override suspend fun updateTranscriptionProgress(
@@ -181,6 +204,32 @@ class LibraryViewModelTest {
                         progressChunk = progressChunk,
                         totalChunks = totalChunks,
                         errorMessage = errorMessage,
+                    ),
+                )
+            }
+        }
+
+        override suspend fun updatePartialTranscript(
+            id: String,
+            fullTranscript: String,
+            segmentsJson: String,
+            languageCode: String,
+            progressChunk: Int,
+            totalChunks: Int,
+            status: TranscriptionStatus,
+        ) {
+            val existing = items.value[id] ?: return
+            items.value = items.value.toMutableMap().apply {
+                put(
+                    id,
+                    existing.copy(
+                        fullTranscript = fullTranscript,
+                        segmentsJson = segmentsJson,
+                        languageCode = languageCode,
+                        progressChunk = progressChunk,
+                        totalChunks = totalChunks,
+                        status = status,
+                        errorMessage = null,
                     ),
                 )
             }

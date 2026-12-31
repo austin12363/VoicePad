@@ -33,6 +33,8 @@ class WhisperEngine(
     private var recognizer: OfflineRecognizer? = null
     private var loadedVariant: WhisperModelVariant? = null
     private var currentTask: String = TASK_TRANSCRIBE
+    private var loadedTailPaddings: Int = DEFAULT_TAIL_PADDINGS
+    private var loadedNumThreads: Int = deviceCapabilities.recommendedThreads
 
     val numThreads: Int = deviceCapabilities.recommendedThreads
 
@@ -46,7 +48,11 @@ class WhisperEngine(
             mutex.withLock {
                 val targetVariant = resolveActiveVariant(variant)
                 ensureModelFilesPresent(targetVariant)
-                ensureRecognizerLocked(targetVariant, TASK_TRANSCRIBE)
+                ensureRecognizerLocked(
+                    variant = targetVariant,
+                    task = TASK_TRANSCRIBE,
+                    tuning = WhisperTuningConfig(),
+                )
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -61,6 +67,7 @@ class WhisperEngine(
         language: String,
         task: String,
         variant: WhisperModelVariant? = null,
+        tuning: WhisperTuningConfig = WhisperTuningConfig(),
     ): ChunkTranscriptionResult {
         val spec = WhisperLanguages.parseLanguageSpec(language)
         val normalizedTask = normalizeTask(task)
@@ -75,7 +82,11 @@ class WhisperEngine(
             mutex.withLock {
                 val targetVariant = resolveActiveVariant(variant)
                 ensureModelFilesPresent(targetVariant)
-                val rec = ensureRecognizerLocked(targetVariant, normalizedTask)
+                val rec = ensureRecognizerLocked(
+                    variant = targetVariant,
+                    task = normalizedTask,
+                    tuning = tuning,
+                )
                 val stream = rec.createStream()
                 try {
                     // sherpa-onnx v2.0.4: never pass non-empty 'language' together with 'language_candidates'.
@@ -123,6 +134,8 @@ class WhisperEngine(
         recognizer = null
         loadedVariant = null
         currentTask = TASK_TRANSCRIBE
+        loadedTailPaddings = DEFAULT_TAIL_PADDINGS
+        loadedNumThreads = deviceCapabilities.recommendedThreads
     }
 
     private fun resolveActiveVariant(explicit: WhisperModelVariant?): WhisperModelVariant =
@@ -132,9 +145,13 @@ class WhisperEngine(
     private fun ensureRecognizerLocked(
         variant: WhisperModelVariant,
         task: String,
+        tuning: WhisperTuningConfig,
     ): OfflineRecognizer {
+        val targetThreads = tuning.effectiveThreads(deviceCapabilities)
+        val targetTailPaddings = tuning.tailPaddings.coerceIn(200, 3_000)
+
         val existing = recognizer
-        if (existing != null && loadedVariant != variant) {
+        if (existing != null && (loadedVariant != variant || loadedNumThreads != targetThreads)) {
             // Release old model before allocating the new one so both never overlap in RAM.
             existing.release()
             recognizer = null
@@ -145,18 +162,35 @@ class WhisperEngine(
         if (current == null) {
             val created = OfflineRecognizer(
                 assetManager = null,
-                config = buildConfig(variant = variant, language = "", task = task),
+                config = buildConfig(
+                    variant = variant,
+                    language = "",
+                    task = task,
+                    tailPaddings = targetTailPaddings,
+                    threads = targetThreads,
+                ),
             )
             recognizer = created
             loadedVariant = variant
             currentTask = task
+            loadedTailPaddings = targetTailPaddings
+            loadedNumThreads = targetThreads
             return created
         }
 
-        if (task != currentTask) {
-            // Update task in place without reloading the ONNX model.
-            current.setConfig(buildConfig(variant = variant, language = "", task = task))
+        if (task != currentTask || targetTailPaddings != loadedTailPaddings) {
+            // Update task/tailPaddings in place without reloading the ONNX model.
+            current.setConfig(
+                buildConfig(
+                    variant = variant,
+                    language = "",
+                    task = task,
+                    tailPaddings = targetTailPaddings,
+                    threads = targetThreads,
+                ),
+            )
             currentTask = task
+            loadedTailPaddings = targetTailPaddings
         }
         return current
     }
@@ -178,6 +212,8 @@ class WhisperEngine(
         variant: WhisperModelVariant,
         language: String,
         task: String,
+        tailPaddings: Int,
+        threads: Int,
     ): OfflineRecognizerConfig = OfflineRecognizerConfig(
         featConfig = FeatureConfig(
             sampleRate = SAMPLE_RATE_HZ,
@@ -189,10 +225,10 @@ class WhisperEngine(
                 decoder = ModelConfig.modelFile(appContext, variant.decoderSpec, variant).absolutePath,
                 language = language,
                 task = task,
-                tailPaddings = TAIL_PADDINGS,
+                tailPaddings = tailPaddings,
             ),
             tokens = ModelConfig.modelFile(appContext, variant.tokensSpec, variant).absolutePath,
-            numThreads = numThreads,
+            numThreads = threads,
             provider = "cpu",
         ),
     )
@@ -204,7 +240,7 @@ class WhisperEngine(
 
         private const val OPTION_LANGUAGE = "language"
         private const val OPTION_LANGUAGE_CANDIDATES = "language_candidates"
-        private const val TAIL_PADDINGS = 1000
+        private const val DEFAULT_TAIL_PADDINGS = 1000
 
         private val NON_SPEECH_MARKER_REGEX = Regex(
             """^(\[[^\]]*]|\([^)]*\)|\*[^*]*\*|♪+)$""",

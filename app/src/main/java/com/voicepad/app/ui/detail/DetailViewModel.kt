@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.voicepad.app.audio.PlaybackController
 import com.voicepad.app.audio.PlaybackUiState
 import com.voicepad.app.data.db.RecordingEntity
+import com.voicepad.app.data.db.RecordingGroupEntity
 import com.voicepad.app.data.db.TranscriptSegment
 import com.voicepad.app.data.db.decodeSegments
 import com.voicepad.app.data.db.decodeWaveformPeaks
@@ -21,6 +22,7 @@ import kotlinx.coroutines.launch
 
 data class DetailUiState(
     val recording: RecordingEntity? = null,
+    val groups: List<RecordingGroupEntity> = emptyList(),
     val isLoading: Boolean = true,
     val segments: List<TranscriptSegment> = emptyList(),
     val waveformPeaks: List<Float> = emptyList(),
@@ -54,6 +56,12 @@ class DetailViewModel(
         viewModelScope.launch {
             playbackController.state.collect { playbackState ->
                 _uiState.update { it.copy(playback = playbackState) }
+            }
+        }
+
+        viewModelScope.launch {
+            recordingRepository.observeGroups().collect { groupList ->
+                _uiState.update { it.copy(groups = groupList) }
             }
         }
 
@@ -119,7 +127,7 @@ class DetailViewModel(
         if (current == null || trimmed.isEmpty() || trimmed == current.title) return
 
         viewModelScope.launch {
-            recordingRepository.renameRecording(recordingId, trimmed)
+            recordingRepository.renameRecording(current.id, trimmed)
         }
     }
 
@@ -127,54 +135,118 @@ class DetailViewModel(
         _uiState.update { it.copy(isEditingTitle = false) }
     }
 
+    fun assignGroup(groupId: String?) {
+        val current = _uiState.value.recording ?: return
+        viewModelScope.launch {
+            recordingRepository.assignGroup(listOf(current.id), groupId)
+        }
+    }
+
+    fun createGroupAndAssign(name: String, colorKey: String, iconKey: String) {
+        val current = _uiState.value.recording ?: return
+        viewModelScope.launch {
+            val created = recordingRepository.createGroup(
+                name = name,
+                colorKey = colorKey,
+                iconKey = iconKey,
+                sortOrder = _uiState.value.groups.size,
+            )
+            if (created != null) {
+                recordingRepository.assignGroup(listOf(current.id), created.id)
+            }
+        }
+    }
+
+    fun renameSpeaker(oldLabel: String, newLabel: String) {
+        val current = _uiState.value.recording ?: return
+        viewModelScope.launch {
+            recordingRepository.renameSpeaker(current.id, oldLabel, newLabel)
+            postMessage("Renamed $oldLabel to ${newLabel.trim()}")
+        }
+    }
+
+    fun togglePlayPause() {
+        val recording = _uiState.value.recording ?: return
+        if (playbackController.state.value.loadedRecordingId != recording.id) {
+            attemptedLoadRecordingId = recording.id
+            lastLoadedFilePath = recording.filePath
+            playbackController.load(
+                recordingId = recording.id,
+                filePath = recording.filePath,
+                fallbackDurationMs = recording.durationMs,
+            )
+        }
+        playbackController.togglePlayPause()
+    }
+
+    fun seekTo(positionMs: Long) {
+        val recording = _uiState.value.recording ?: return
+        if (playbackController.state.value.loadedRecordingId != recording.id) {
+            attemptedLoadRecordingId = recording.id
+            lastLoadedFilePath = recording.filePath
+            playbackController.load(
+                recordingId = recording.id,
+                filePath = recording.filePath,
+                fallbackDurationMs = recording.durationMs,
+            )
+        }
+        playbackController.seekTo(positionMs)
+    }
+
+    fun cycleSpeed() {
+        val current = playbackController.state.value.playbackSpeed
+        val idx = SPEED_STEPS.indexOfFirst { abs(it - current) < 0.01f }
+        val next = if (idx < 0) SPEED_STEPS[1] else SPEED_STEPS[(idx + 1) % SPEED_STEPS.size]
+        playbackController.setSpeed(next)
+    }
+
     fun startEditingTranscript() {
-        val state = _uiState.value
-        val recording = state.recording ?: return
-        val seedSegments = when {
-            state.segments.isNotEmpty() -> state.segments
-            recording.fullTranscript.isNotBlank() -> listOf(
+        val current = _uiState.value
+        val recording = current.recording ?: return
+        val baseSegments = if (current.segments.isNotEmpty()) {
+            current.segments
+        } else if (recording.fullTranscript.isNotBlank()) {
+            listOf(
                 TranscriptSegment(
                     startMs = 0L,
-                    endMs = recording.durationMs.coerceAtLeast(0L),
-                    text = recording.fullTranscript.trim(),
+                    endMs = recording.durationMs,
+                    text = recording.fullTranscript,
+                    languageCode = recording.languageCode,
                 ),
             )
-            else -> return
+        } else {
+            return
         }
-
-        editingSegmentsSnapshot = seedSegments
+        editingSegmentsSnapshot = baseSegments
         _uiState.update {
             it.copy(
+                segments = baseSegments,
                 isEditingTranscript = true,
-                segments = seedSegments,
-                editedSegmentTexts = seedSegments.map { seg -> seg.text },
+                editedSegmentTexts = baseSegments.map { seg -> seg.text },
             )
         }
     }
 
-    fun updateEditedSegmentText(index: Int, text: String) {
-        _uiState.update { state ->
-            if (index !in state.editedSegmentTexts.indices) return@update state
-            val updated = state.editedSegmentTexts.toMutableList()
-            updated[index] = text
-            state.copy(editedSegmentTexts = updated)
+    fun updateEditedSegmentText(index: Int, newText: String) {
+        _uiState.update { current ->
+            if (index !in current.editedSegmentTexts.indices) {
+                current
+            } else {
+                val updated = current.editedSegmentTexts.toMutableList()
+                updated[index] = newText
+                current.copy(editedSegmentTexts = updated)
+            }
         }
     }
 
     fun saveEditedTranscript() {
-        val state = _uiState.value
-        if (!state.isEditingTranscript) return
-
-        val baseSegments = editingSegmentsSnapshot
-        val updatedSegments = baseSegments.mapIndexedNotNull { index, segment ->
-            val editedText = state.editedSegmentTexts.getOrNull(index)?.trim().orEmpty()
-            if (editedText.isEmpty()) {
-                null
-            } else {
-                segment.copy(text = editedText)
-            }
+        val current = _uiState.value
+        val recording = current.recording ?: return
+        val snapshot = editingSegmentsSnapshot.ifEmpty { current.segments }
+        val updatedSegments = snapshot.mapIndexedNotNull { idx, segment ->
+            val editedText = current.editedSegmentTexts.getOrNull(idx)?.trim().orEmpty()
+            if (editedText.isEmpty()) null else segment.copy(text = editedText)
         }
-
         editingSegmentsSnapshot = emptyList()
         _uiState.update {
             it.copy(
@@ -183,40 +255,21 @@ class DetailViewModel(
                 segments = updatedSegments,
             )
         }
-
         viewModelScope.launch {
-            recordingRepository.saveEditedSegments(recordingId, updatedSegments)
+            recordingRepository.saveEditedSegments(recording.id, updatedSegments)
             postMessage("Transcript saved")
         }
     }
 
     fun cancelEditingTranscript() {
-        editingSegmentsSnapshot = emptyList()
-        val recording = _uiState.value.recording
-        val restoredSegments = recording?.let { decodeSegments(it.segmentsJson) }.orEmpty()
-        _uiState.update {
-            it.copy(
-                isEditingTranscript = false,
-                editedSegmentTexts = emptyList(),
-                segments = restoredSegments,
-            )
-        }
-    }
-
-    fun retranscribe(languageCode: String, task: String) {
-        if (_uiState.value.recording == null) return
+        val latest = _uiState.value.recording
         editingSegmentsSnapshot = emptyList()
         _uiState.update {
             it.copy(
                 isEditingTranscript = false,
                 editedSegmentTexts = emptyList(),
+                segments = latest?.let { rec -> decodeSegments(rec.segmentsJson) } ?: emptyList(),
             )
-        }
-
-        viewModelScope.launch {
-            recordingRepository.markQueued(recordingId, languageCode, task)
-            TranscriptionWorker.enqueue(appContext, recordingId, languageCode, task)
-            postMessage("Queued for offline transcription")
         }
     }
 
@@ -225,43 +278,45 @@ class DetailViewModel(
         retranscribe(recording.languageCode, recording.task)
     }
 
-    fun togglePlayPause() {
-        if (playbackController.state.value.loadedRecordingId != recordingId) return
-        playbackController.togglePlayPause()
-    }
-
-    fun seekTo(ms: Long) {
-        if (playbackController.state.value.loadedRecordingId != recordingId) return
-        playbackController.seekTo(ms.coerceAtLeast(0L))
-    }
-
-    fun cycleSpeed() {
-        val options = PlaybackController.SPEED_OPTIONS
-        if (options.isEmpty()) return
-        val current = playbackController.state.value.playbackSpeed
-        val currentIndex = options.indexOfFirst { abs(it - current) < 0.01f }
-        val nextSpeed = options[(currentIndex + 1) % options.size]
-        playbackController.setSpeed(nextSpeed)
-    }
-
-    fun pausePlayback() {
-        if (playbackController.state.value.loadedRecordingId == recordingId) {
-            playbackController.pause()
+    fun retranscribe(languageCode: String, task: String) {
+        val recording = _uiState.value.recording ?: return
+        editingSegmentsSnapshot = emptyList()
+        _uiState.update {
+            it.copy(
+                isEditingTranscript = false,
+                editedSegmentTexts = emptyList(),
+            )
+        }
+        viewModelScope.launch {
+            recordingRepository.markQueued(
+                id = recording.id,
+                languageCode = languageCode,
+                task = task,
+            )
+            TranscriptionWorker.enqueue(
+                context = appContext,
+                recordingId = recording.id,
+                language = languageCode,
+                task = task,
+            )
+            postMessage("Re-transcribing offline…")
         }
     }
 
     fun deleteRecording(onDeleted: () -> Unit) {
-        if (isDeleting) return
+        val recording = _uiState.value.recording ?: return
         isDeleting = true
-        viewModelScope.launch {
+        if (playbackController.state.value.loadedRecordingId == recording.id) {
             playbackController.stopAndUnload()
-            recordingRepository.deleteRecording(recordingId)
+        }
+        viewModelScope.launch {
+            recordingRepository.deleteRecording(recording.id)
             onDeleted()
         }
     }
 
-    fun postMessage(msg: String) {
-        _uiState.update { it.copy(snackbarMessage = msg) }
+    fun postMessage(message: String) {
+        _uiState.update { it.copy(snackbarMessage = message) }
     }
 
     fun clearMessage() {
@@ -269,13 +324,14 @@ class DetailViewModel(
     }
 
     override fun onCleared() {
-        if (playbackController.state.value.loadedRecordingId == recordingId) {
+        if (playbackController.state.value.isPlaying) {
             playbackController.pause()
         }
-        super.onCleared()
     }
 
     companion object {
+        private val SPEED_STEPS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+
         fun factory(
             recordingId: String,
             appContext: Context,
@@ -289,7 +345,7 @@ class DetailViewModel(
                 }
                 return DetailViewModel(
                     recordingId = recordingId,
-                    appContext = appContext.applicationContext,
+                    appContext = appContext,
                     recordingRepository = recordingRepository,
                     playbackController = playbackController,
                 ) as T

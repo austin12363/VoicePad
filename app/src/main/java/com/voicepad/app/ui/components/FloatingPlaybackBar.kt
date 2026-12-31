@@ -141,7 +141,10 @@ fun FloatingPlaybackBar(
 
             Spacer(modifier = Modifier.width(12.dp))
 
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Slider(
                     value = sliderValue,
                     onValueChange = { next ->
@@ -158,23 +161,28 @@ fun FloatingPlaybackBar(
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.primary,
                         activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant,
+                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(28.dp),
+                        .height(26.dp),
                 )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 2.dp),
+                        .padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "${formatDuration(displayedPositionMs)} / ${formatDuration(safeDurationMs)}",
+                        text = formatDuration(displayedPositionMs),
                         style = VoicePadTabularStyles.scrubberTime,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = formatDuration(safeDurationMs),
+                        style = VoicePadTabularStyles.scrubberTime,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                     )
                 }
             }

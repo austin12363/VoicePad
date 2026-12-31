@@ -52,10 +52,14 @@ class RecorderController(context: Context) {
     fun startRecording(
         codec: AudioCodec = AudioCodec.OPUS,
         bitrateKbps: Int = codec.defaultBitrateKbps,
+        channelCount: Int = 1,
+        inputPreset: AudioInputPreset = AudioInputPreset.STANDARD,
+        targetGroupId: String? = null,
         languageCode: String = "",
         task: String = "transcribe",
     ) {
         val clampedBitrate = codec.clampBitrateKbps(bitrateKbps)
+        val safeChannels = channelCount.coerceIn(1, 2)
         val normalizedLang = languageCode.trim()
         val normalizedTask = if (task.trim().equals("translate", ignoreCase = true)) {
             "translate"
@@ -66,10 +70,34 @@ class RecorderController(context: Context) {
         _activeLanguageCode.value = normalizedLang
         _activeTask.value = normalizedTask
 
+        // Optimistically switch into RECORDING on the tap frame so the pill→popup morph
+        // starts immediately with zero service-bind delay; reverted if start fails.
+        _state.value = RecordingSessionState(
+            phase = RecorderPhase.RECORDING,
+            elapsedMs = 0L,
+            estimatedFileSizeBytes = 0L,
+            currentAmplitude = WaveformNormalizer.MIN_BAR_HEIGHT,
+            liveWaveformBars = emptyList(),
+            activeFilePath = null,
+            errorMessage = null,
+            audioCodec = codec,
+            bitrateKbps = clampedBitrate,
+            channelCount = safeChannels,
+            inputPreset = inputPreset,
+            targetGroupId = targetGroupId,
+            activeLanguageCode = normalizedLang,
+            activeTask = normalizedTask,
+        )
+
         val intent = Intent(appContext, AudioRecorderService::class.java).apply {
             action = AudioRecorderService.ACTION_START
             putExtra(AudioRecorderService.EXTRA_CODEC, codec.name)
             putExtra(AudioRecorderService.EXTRA_BITRATE_KBPS, clampedBitrate)
+            putExtra(AudioRecorderService.EXTRA_CHANNEL_COUNT, safeChannels)
+            putExtra(AudioRecorderService.EXTRA_INPUT_PRESET, inputPreset.name)
+            if (targetGroupId != null) {
+                putExtra(AudioRecorderService.EXTRA_TARGET_GROUP_ID, targetGroupId)
+            }
             putExtra(AudioRecorderService.EXTRA_LANGUAGE_CODE, normalizedLang)
             putExtra(AudioRecorderService.EXTRA_TASK, normalizedTask)
         }

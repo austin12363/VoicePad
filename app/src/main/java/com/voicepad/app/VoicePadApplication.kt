@@ -30,11 +30,15 @@ class VoicePadApplication : Application() {
                 SpeechRuntimeDependencies.recordingRepository = app.appContainer.recordingRepository
                 SpeechRuntimeDependencies.modelManager = app.appContainer.modelManager
                 SpeechRuntimeDependencies.whisperEngine = app.appContainer.whisperEngine
+                SpeechRuntimeDependencies.speakerDiarizerEngine = app.appContainer.speakerDiarizerEngine
+                SpeechRuntimeDependencies.aiTitleEngine = app.appContainer.aiTitleEngine
             }
         }
         SpeechRuntimeDependencies.recordingRepository = container.recordingRepository
         SpeechRuntimeDependencies.modelManager = container.modelManager
         SpeechRuntimeDependencies.whisperEngine = container.whisperEngine
+        SpeechRuntimeDependencies.speakerDiarizerEngine = container.speakerDiarizerEngine
+        SpeechRuntimeDependencies.aiTitleEngine = container.aiTitleEngine
 
         applicationScope.launch(Dispatchers.IO) {
             runCatching {
@@ -59,13 +63,15 @@ class VoicePadApplication : Application() {
         super.onTrimMemory(level)
         if (!::appContainer.isInitialized) return
         @Suppress("DEPRECATION")
-        val releaseWhisper = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+        val releaseModels = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
             level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
             level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
 
-        if (releaseWhisper) {
+        if (releaseModels) {
             applicationScope.launch {
                 runCatching { appContainer.whisperEngine.release() }
+                runCatching { appContainer.speakerDiarizerEngine.release() }
+                runCatching { appContainer.aiTitleEngine.release() }
             }
         }
     }
@@ -75,6 +81,8 @@ class VoicePadApplication : Application() {
         if (!::appContainer.isInitialized) return
         applicationScope.launch {
             runCatching { appContainer.whisperEngine.release() }
+            runCatching { appContainer.speakerDiarizerEngine.release() }
+            runCatching { appContainer.aiTitleEngine.release() }
         }
     }
 }

@@ -16,6 +16,9 @@ data class RecordingSessionState(
     val errorMessage: String? = null,
     val audioCodec: AudioCodec = AudioCodec.OPUS,
     val bitrateKbps: Int = AudioCodec.OPUS.defaultBitrateKbps,
+    val channelCount: Int = 1,
+    val inputPreset: AudioInputPreset = AudioInputPreset.STANDARD,
+    val targetGroupId: String? = null,
     val activeLanguageCode: String = "",
     val activeTask: String = "transcribe",
 )

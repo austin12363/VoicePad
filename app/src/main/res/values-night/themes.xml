@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.VoicePad" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowBackground">@color/voicepad_charcoal</item>
+    </style>
+
+    <style name="Theme.VoicePad.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/voicepad_charcoal</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/avd_voicepad_splash</item>
+        <item name="windowSplashScreenAnimationDuration">700</item>
+        <item name="postSplashScreenTheme">@style/Theme.VoicePad</item>
+    </style>
+</resources>

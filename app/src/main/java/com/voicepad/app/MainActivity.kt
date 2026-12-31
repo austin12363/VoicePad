@@ -16,6 +16,8 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.voicepad.app.data.prefs.ThemeMode
 import com.voicepad.app.ui.navigation.Routes
@@ -24,8 +26,29 @@ import com.voicepad.app.ui.theme.VoicePadTheme
 
 class MainActivity : ComponentActivity() {
 
+    @Volatile
+    private var isInitialPrefsReady = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
+
+        splashScreen.setKeepOnScreenCondition { !isInitialPrefsReady }
+        splashScreen.setOnExitAnimationListener { splashViewProvider ->
+            runCatching {
+                splashViewProvider.view
+                    .animate()
+                    .alpha(0f)
+                    .scaleX(1.04f)
+                    .scaleY(1.04f)
+                    .setDuration(220L)
+                    .withEndAction { splashViewProvider.remove() }
+                    .start()
+            }.onFailure {
+                splashViewProvider.remove()
+            }
+        }
+
         enableEdgeToEdge()
 
         val appContainer = (application as VoicePadApplication).appContainer
@@ -35,6 +58,10 @@ class MainActivity : ComponentActivity() {
                 .collectAsStateWithLifecycle(initialValue = null)
 
             val loadedPrefs = prefs
+            if (loadedPrefs != null && !isInitialPrefsReady) {
+                isInitialPrefsReady = true
+            }
+
             val isDarkTheme = when (loadedPrefs?.themeMode ?: ThemeMode.SYSTEM) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.LIGHT -> false
@@ -58,13 +85,19 @@ class MainActivity : ComponentActivity() {
                 useDynamicColor = loadedPrefs?.useDynamicColor ?: true,
                 useAmoledDark = loadedPrefs?.useAmoledDark ?: false,
             ) {
+                val surfaceColor = MaterialTheme.colorScheme.surface
+                SideEffect {
+                    // Sync native window background with active Compose surface (incl. AMOLED #000000)
+                    // so route transitions and system gestures never expose a white window flash.
+                    window.decorView.setBackgroundColor(surfaceColor.toArgb())
+                }
+
                 if (loadedPrefs == null) {
-                    // Hold a clean surface frame until the first DataStore snapshot arrives
-                    // so returning users never see Onboarding flash.
+                    // Hold an opaque themed surface until the first DataStore snapshot arrives.
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.surface),
+                            .background(surfaceColor),
                     )
                 } else {
                     LaunchedEffect(loadedPrefs.whisperModelVariantOverride) {

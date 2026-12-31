@@ -131,6 +131,7 @@ object AudioChunker {
         minChunkSeconds: Float = 2.0f,
         targetChunkSeconds: Float = 8.0f,
         maxChunkSeconds: Float = 15.0f,
+        pauseMs: Long = UTTERANCE_PAUSE_MS,
     ): List<AudioChunk> {
         require(sampleRate > 0) { "sampleRate must be positive, was $sampleRate" }
         require(minChunkSeconds > 0f) { "minChunkSeconds must be positive, was $minChunkSeconds" }
@@ -183,7 +184,8 @@ object AudioChunker {
         val p15Rms = sortedRms[((frameCount - 1) * 15) / 100]
         val p90Rms = sortedRms[((frameCount - 1) * 90) / 100]
         val quietThreshold = maxOf(0.008, p15Rms * 1.6, p90Rms * 0.14)
-        val minPauseFrames = (UTTERANCE_PAUSE_MS / UTTERANCE_FRAME_MS).toInt().coerceAtLeast(1)
+        val effectivePauseMs = pauseMs.coerceIn(150L, 1_500L)
+        val minPauseFrames = (effectivePauseMs / UTTERANCE_FRAME_MS).toInt().coerceAtLeast(1)
         val windowSamples = ((sampleRate.toLong() * SILENCE_WINDOW_MS) / 1000L)
             .toInt()
             .coerceAtLeast(1)

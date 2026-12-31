@@ -49,6 +49,39 @@ class Mp3LameWriterTest {
         }
     }
 
+    @Test
+    fun encodesStereoInterleavedPcmToValidMp3Frames() {
+        val sampleRateHz = 48_000
+        val outFile = tempFolder.newFile("test_stereo.mp3")
+        val frames = sampleRateHz // 1 second
+        val interleaved = ShortArray(frames * 2) { idx ->
+            val frame = idx / 2
+            val freq = if (idx % 2 == 0) 440.0 else 660.0
+            val sample = 0.45 * sin(2.0 * PI * freq * frame / sampleRateHz)
+            (sample * Short.MAX_VALUE).toInt().toShort()
+        }
+        val writer = Mp3LameWriter(
+            outputFile = outFile,
+            sampleRateHz = sampleRateHz,
+            bitrateKbps = 128,
+            channelCount = 2,
+        )
+        val chunkShorts = 2_048
+        var offset = 0
+        while (offset < interleaved.size) {
+            val count = minOf(chunkShorts, interleaved.size - offset)
+            val slice = interleaved.copyOfRange(offset, offset + count)
+            writer.writePcm(slice, count)
+            offset += count
+        }
+        writer.finish()
+
+        val bytes = outFile.readBytes()
+        assertTrue("Expected non-empty stereo MP3", bytes.size > 1_024)
+        assertEquals(0xFF, bytes[0].toInt() and 0xFF)
+        assertEquals(0xE0, bytes[1].toInt() and 0xE0)
+    }
+
     private fun generateSinePcm(sampleRateHz: Int, durationMs: Long, freqHz: Double): ShortArray {
         val count = ((sampleRateHz.toLong() * durationMs) / 1_000L).toInt()
         return ShortArray(count) { i ->

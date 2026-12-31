@@ -4,8 +4,6 @@ import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
@@ -49,6 +47,8 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Translate
@@ -109,11 +109,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.voicepad.app.audio.AudioCodec
 import com.voicepad.app.data.db.RecordingEntity
+import com.voicepad.app.data.db.RecordingGroupEntity
 import com.voicepad.app.data.db.TranscriptSegment
 import com.voicepad.app.data.db.TranscriptionStatus
 import com.voicepad.app.model.WhisperLanguages
+import com.voicepad.app.ui.components.BreathingTranscriptionCard
+import com.voicepad.app.ui.components.CreateOrEditGroupDialog
 import com.voicepad.app.ui.components.FileSizePill
 import com.voicepad.app.ui.components.FloatingPlaybackBar
+import com.voicepad.app.ui.components.GroupBadgePill
+import com.voicepad.app.ui.components.GroupPickerBottomSheet
 import com.voicepad.app.ui.components.LanguageBadge
 import com.voicepad.app.ui.components.LanguageSelectorBottomSheet
 import com.voicepad.app.ui.components.MiniWaveformPreview
@@ -143,6 +148,9 @@ fun DetailScreen(
 
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showLanguageSheet by remember { mutableStateOf(false) }
+    var showGroupSheet by remember { mutableStateOf(false) }
+    var showCreateGroupDialog by remember { mutableStateOf(false) }
+    var pendingRenameSpeaker by remember { mutableStateOf<String?>(null) }
     var pendingRetranscribe by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val latestRecording by rememberUpdatedState(uiState.recording)
@@ -176,6 +184,9 @@ fun DetailScreen(
     }
 
     val recording = uiState.recording
+    val assignedGroup = remember(recording?.groupId, uiState.groups) {
+        recording?.groupId?.let { id -> uiState.groups.firstOrNull { it.id == id } }
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -280,30 +291,35 @@ fun DetailScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 640.dp)
-                                .padding(horizontal = 24.dp)
                                 .navigationBarsPadding()
                                 .padding(top = 8.dp, bottom = 148.dp),
                         ) {
-                            TitleSection(
-                                title = recording.title,
-                                isEditing = uiState.isEditingTitle,
-                                onStartEditing = viewModel::startEditingTitle,
-                                onCommit = viewModel::commitTitle,
-                                onCancel = viewModel::cancelEditingTitle,
-                            )
-
-                            Spacer(modifier = Modifier.height(14.dp))
-
-                            MetadataRow(recording = recording)
-
-                            if (uiState.waveformPeaks.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(18.dp))
-                                MiniWaveformPreview(
-                                    peaks = uiState.waveformPeaks,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(34.dp),
+                            Column(modifier = Modifier.padding(horizontal = 24.dp)) {
+                                TitleSection(
+                                    title = recording.title,
+                                    isEditing = uiState.isEditingTitle,
+                                    onStartEditing = viewModel::startEditingTitle,
+                                    onCommit = viewModel::commitTitle,
+                                    onCancel = viewModel::cancelEditingTitle,
                                 )
+
+                                Spacer(modifier = Modifier.height(14.dp))
+
+                                MetadataRow(
+                                    recording = recording,
+                                    assignedGroup = assignedGroup,
+                                    onClickGroup = { showGroupSheet = true },
+                                )
+
+                                if (uiState.waveformPeaks.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.height(18.dp))
+                                    MiniWaveformPreview(
+                                        peaks = uiState.waveformPeaks,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(34.dp),
+                                    )
+                                }
                             }
 
                             Spacer(modifier = Modifier.height(20.dp))
@@ -352,48 +368,77 @@ fun DetailScreen(
                                 },
                             )
 
-                            Spacer(modifier = Modifier.height(20.dp))
+                            Column(modifier = Modifier.padding(horizontal = 24.dp)) {
+                                Spacer(modifier = Modifier.height(20.dp))
 
-                            HorizontalDivider(
-                                thickness = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant,
-                            )
-
-                            Spacer(modifier = Modifier.height(24.dp))
-
-                            when (recording.status) {
-                                TranscriptionStatus.QUEUED -> QueuedStatusCard()
-
-                                TranscriptionStatus.TRANSCRIBING -> TranscribingStatusCard(
-                                    progressChunk = recording.progressChunk,
-                                    totalChunks = recording.totalChunks,
+                                HorizontalDivider(
+                                    thickness = 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant,
                                 )
 
-                                TranscriptionStatus.FAILED -> FailedStatusCard(
-                                    errorMessage = recording.errorMessage,
-                                    onRetry = viewModel::retryTranscription,
-                                )
+                                Spacer(modifier = Modifier.height(24.dp))
 
-                                TranscriptionStatus.COMPLETED -> {
-                                    if (uiState.isEditingTranscript) {
-                                        TranscriptEditorSection(
-                                            segments = uiState.segments,
-                                            editedTexts = uiState.editedSegmentTexts,
-                                            onTextChange = viewModel::updateEditedSegmentText,
-                                            onSave = viewModel::saveEditedTranscript,
-                                            onCancel = viewModel::cancelEditingTranscript,
+                                when (recording.status) {
+                                    TranscriptionStatus.QUEUED -> {
+                                        BreathingTranscriptionCard(
+                                            isQueued = true,
+                                            progressChunk = 0,
+                                            totalChunks = 0,
+                                            hasRevealedChunks = false,
                                         )
-                                    } else {
-                                        TranscriptReaderSection(
-                                            segments = uiState.segments,
-                                            fullTranscript = recording.fullTranscript,
-                                            durationMs = displayedDurationMs,
-                                            positionMs = displayedPositionMs,
-                                            isPlaying = isCurrentlyPlaying,
-                                            scrollState = scrollState,
-                                            onSeekTo = viewModel::seekTo,
-                                            onRetranscribe = { showLanguageSheet = true },
-                                        )
+                                    }
+
+                                    TranscriptionStatus.TRANSCRIBING -> {
+                                        Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                                            if (uiState.segments.isNotEmpty()) {
+                                                TranscriptReaderSection(
+                                                    segments = uiState.segments,
+                                                    fullTranscript = recording.fullTranscript,
+                                                    durationMs = displayedDurationMs,
+                                                    positionMs = displayedPositionMs,
+                                                    isPlaying = isCurrentlyPlaying,
+                                                    scrollState = scrollState,
+                                                    onSeekTo = viewModel::seekTo,
+                                                    onRetranscribe = { showLanguageSheet = true },
+                                                    onRenameSpeaker = { oldLabel -> pendingRenameSpeaker = oldLabel },
+                                                )
+                                            }
+                                            BreathingTranscriptionCard(
+                                                isQueued = false,
+                                                progressChunk = recording.progressChunk,
+                                                totalChunks = recording.totalChunks,
+                                                hasRevealedChunks = uiState.segments.isNotEmpty(),
+                                            )
+                                        }
+                                    }
+
+                                    TranscriptionStatus.FAILED -> FailedStatusCard(
+                                        errorMessage = recording.errorMessage,
+                                        onRetry = viewModel::retryTranscription,
+                                    )
+
+                                    TranscriptionStatus.COMPLETED -> {
+                                        if (uiState.isEditingTranscript) {
+                                            TranscriptEditorSection(
+                                                segments = uiState.segments,
+                                                editedTexts = uiState.editedSegmentTexts,
+                                                onTextChange = viewModel::updateEditedSegmentText,
+                                                onSave = viewModel::saveEditedTranscript,
+                                                onCancel = viewModel::cancelEditingTranscript,
+                                            )
+                                        } else {
+                                            TranscriptReaderSection(
+                                                segments = uiState.segments,
+                                                fullTranscript = recording.fullTranscript,
+                                                durationMs = displayedDurationMs,
+                                                positionMs = displayedPositionMs,
+                                                isPlaying = isCurrentlyPlaying,
+                                                scrollState = scrollState,
+                                                onSeekTo = viewModel::seekTo,
+                                                onRetranscribe = { showLanguageSheet = true },
+                                                onRenameSpeaker = { oldLabel -> pendingRenameSpeaker = oldLabel },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -522,6 +567,43 @@ fun DetailScreen(
                     Text(text = "Cancel")
                 }
             },
+        )
+    }
+
+    if (showGroupSheet && recording != null) {
+        GroupPickerBottomSheet(
+            groups = uiState.groups,
+            currentGroupId = recording.groupId,
+            onSelectGroup = { groupId ->
+                showGroupSheet = false
+                viewModel.assignGroup(groupId)
+            },
+            onRequestCreateGroup = {
+                showGroupSheet = false
+                showCreateGroupDialog = true
+            },
+            onDismiss = { showGroupSheet = false },
+        )
+    }
+
+    if (showCreateGroupDialog) {
+        CreateOrEditGroupDialog(
+            onConfirm = { name, colorKey, iconKey ->
+                showCreateGroupDialog = false
+                viewModel.createGroupAndAssign(name, colorKey, iconKey)
+            },
+            onDismiss = { showCreateGroupDialog = false },
+        )
+    }
+
+    pendingRenameSpeaker?.let { oldLabel ->
+        RenameSpeakerDialog(
+            currentLabel = oldLabel,
+            onConfirm = { newLabel ->
+                pendingRenameSpeaker = null
+                viewModel.renameSpeaker(oldLabel, newLabel)
+            },
+            onDismiss = { pendingRenameSpeaker = null },
         )
     }
 
@@ -691,7 +773,11 @@ private fun TitleSection(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MetadataRow(recording: RecordingEntity) {
+private fun MetadataRow(
+    recording: RecordingEntity,
+    assignedGroup: RecordingGroupEntity?,
+    onClickGroup: () -> Unit,
+) {
     val context = LocalContext.current
     val formattedDate = remember(recording.createdAtEpochMs) {
         val pattern = if (DateFormat.is24HourFormat(context)) {
@@ -705,7 +791,7 @@ private fun MetadataRow(recording: RecordingEntity) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = formattedDate,
@@ -748,7 +834,57 @@ private fun MetadataRow(recording: RecordingEntity) {
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                 )
             }
+            if (recording.channelCount >= 2) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp,
+                ) {
+                    Text(
+                        text = "STEREO",
+                        style = VoicePadTabularStyles.monoBadge,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+            }
             LanguageBadge(languageCode = recording.languageCode)
+            if (assignedGroup != null) {
+                GroupBadgePill(
+                    group = assignedGroup,
+                    onClick = onClickGroup,
+                )
+            } else {
+                Surface(
+                    onClick = onClickGroup,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FolderOpen,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Text(
+                            text = "+ Group",
+                            style = VoicePadTabularStyles.monoBadge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
             if (recording.task.equals("translate", ignoreCase = true)) {
                 Surface(
                     shape = CircleShape,
@@ -823,6 +959,7 @@ private fun ActionChipRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        Spacer(modifier = Modifier.width(16.dp))
         ActionPill(
             label = "Copy",
             icon = Icons.Rounded.ContentCopy,
@@ -856,6 +993,7 @@ private fun ActionChipRow(
                 onClick = onToggleEdit,
             )
         }
+        Spacer(modifier = Modifier.width(16.dp))
     }
 }
 
@@ -906,100 +1044,6 @@ private fun ActionPill(
                 style = MaterialTheme.typography.labelMedium,
                 color = contentColor,
                 maxLines = 1,
-            )
-        }
-    }
-}
-
-@Composable
-private fun QueuedStatusCard() {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 22.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = "Queued for offline transcription…",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            LinearWavyProgressIndicator(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.tertiary,
-                trackColor = MaterialTheme.colorScheme.outlineVariant,
-            )
-            Text(
-                text = "Audio stays on this device and will be transcribed automatically.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun TranscribingStatusCard(
-    progressChunk: Int,
-    totalChunks: Int,
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 22.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            val statusLabel = if (totalChunks > 0) {
-                val displayChunk = (progressChunk + 1).coerceIn(1, totalChunks)
-                "Transcribing chunk $displayChunk of $totalChunks"
-            } else {
-                "Preparing audio on device…"
-            }
-
-            Text(
-                text = statusLabel,
-                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-
-            if (totalChunks > 0) {
-                val targetProgress = (progressChunk.toFloat() / totalChunks.toFloat())
-                    .coerceIn(0f, 1f)
-                val animatedProgress by animateFloatAsState(
-                    targetValue = targetProgress,
-                    animationSpec = spring(dampingRatio = 0.9f, stiffness = 200f),
-                    label = "transcription_progress",
-                )
-                LinearWavyProgressIndicator(
-                    progress = { animatedProgress },
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.outlineVariant,
-                )
-            } else {
-                LinearWavyProgressIndicator(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.outlineVariant,
-                )
-            }
-
-            Text(
-                text = "Processing locally with Whisper. You can keep listening or leave this screen.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -1082,6 +1126,7 @@ private fun TranscriptReaderSection(
     scrollState: ScrollState,
     onSeekTo: (Long) -> Unit,
     onRetranscribe: () -> Unit,
+    onRenameSpeaker: (String) -> Unit = {},
 ) {
     val displaySegments = remember(segments, fullTranscript, durationMs) {
         when {
@@ -1141,6 +1186,17 @@ private fun TranscriptReaderSection(
         }
     }
 
+    val speakerOrder = remember(displaySegments) {
+        val map = LinkedHashMap<String, Int>()
+        displaySegments.forEach { seg ->
+            val label = seg.speakerLabel?.trim().orEmpty()
+            if (label.isNotEmpty() && label !in map) {
+                map[label] = map.size
+            }
+        }
+        map
+    }
+
     var sectionTopY by remember { mutableIntStateOf(0) }
     val segmentOffsets = remember { mutableStateMapOf<Int, Int>() }
     val scrollAnchorPx = with(LocalDensity.current) { 96.dp.roundToPx() }
@@ -1159,6 +1215,7 @@ private fun TranscriptReaderSection(
     val upcomingWordColor = onSurfaceColor.copy(alpha = 0.52f)
     val upcomingSegmentColor = onSurfaceColor.copy(alpha = 0.72f)
     val touchSlop = LocalViewConfiguration.current.touchSlop
+    val isDark = MaterialTheme.colorScheme.surface.red < 0.3f && MaterialTheme.colorScheme.surface.green < 0.3f
 
     Column(
         modifier = Modifier
@@ -1171,18 +1228,19 @@ private fun TranscriptReaderSection(
         displaySegments.forEachIndexed { index, segment ->
             val isActive = index == activeIndex
             val trimmedText = remember(segment.text) { segment.text.trim() }
-            val timedWords = remember(trimmedText, segment.startMs, segment.endMs) {
-                WordTimingEstimator.estimateWords(
-                    segmentText = trimmedText,
-                    startMs = segment.startMs,
-                    endMs = segment.endMs,
-                )
+            val timedWords = remember(segment) {
+                WordTimingEstimator.resolveTimedWords(segment)
             }
             val activeWordIdx = if (isActive) {
                 WordTimingEstimator.activeWordIndex(timedWords, positionMs)
             } else {
                 -1
             }
+
+            val currentSpeaker = segment.speakerLabel?.trim()?.takeIf { it.isNotEmpty() }
+            val prevSpeaker = displaySegments.getOrNull(index - 1)
+                ?.speakerLabel?.trim()?.takeIf { it.isNotEmpty() }
+            val showSpeakerPill = currentSpeaker != null && currentSpeaker != prevSpeaker
 
             val pillFill by animateColorAsState(
                 targetValue = if (isActive) {
@@ -1281,6 +1339,38 @@ private fun TranscriptReaderSection(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
+                        if (showSpeakerPill) {
+                            val speakerIdx = speakerOrder[currentSpeaker] ?: 0
+                            val speakerAccent = speakerAccentColor(speakerIdx, isDark)
+                            Surface(
+                                onClick = { onRenameSpeaker(currentSpeaker) },
+                                shape = CircleShape,
+                                color = speakerAccent.copy(alpha = if (isDark) 0.22f else 0.14f),
+                                border = BorderStroke(1.dp, speakerAccent.copy(alpha = 0.36f)),
+                                shadowElevation = 0.dp,
+                                tonalElevation = 0.dp,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.RecordVoiceOver,
+                                        contentDescription = "Rename $currentSpeaker",
+                                        tint = speakerAccent,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = currentSpeaker,
+                                        style = VoicePadTabularStyles.monoBadge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+
                         Surface(
                             onClick = { onSeekTo(segment.startMs) },
                             shape = CircleShape,
@@ -1364,6 +1454,90 @@ private fun TranscriptReaderSection(
             }
         }
     }
+}
+
+private fun speakerAccentColor(speakerIndex: Int, isDark: Boolean): Color {
+    val lightPalette = listOf(
+        Color(0xFFB55433),
+        Color(0xFF2E6F73),
+        Color(0xFF5D5AA8),
+        Color(0xFF3E7A48),
+        Color(0xFF8C5B2E),
+        Color(0xFF9A3E63),
+    )
+    val darkPalette = listOf(
+        Color(0xFFE8A489),
+        Color(0xFF83C8CC),
+        Color(0xFFB5B2F0),
+        Color(0xFF8FCF98),
+        Color(0xFFDFB183),
+        Color(0xFFE699B8),
+    )
+    val palette = if (isDark) darkPalette else lightPalette
+    return palette[speakerIndex.coerceAtLeast(0) % palette.size]
+}
+
+@Composable
+private fun RenameSpeakerDialog(
+    currentLabel: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var input by remember(currentLabel) {
+        mutableStateOf(
+            TextFieldValue(
+                text = currentLabel,
+                selection = TextRange(currentLabel.length),
+            ),
+        )
+    }
+    val trimmed = input.text.trim()
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp,
+        title = {
+            Text(
+                text = "Rename speaker",
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        },
+        text = {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { if (it.text.length <= 28) input = it },
+                label = { Text("Speaker name") },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Words,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (trimmed.isNotEmpty()) onConfirm(trimmed)
+                    },
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { if (trimmed.isNotEmpty()) onConfirm(trimmed) },
+                enabled = trimmed.isNotEmpty(),
+                shape = CircleShape,
+            ) {
+                Text(text = "Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = "Cancel")
+            }
+        },
+    )
 }
 
 @Composable

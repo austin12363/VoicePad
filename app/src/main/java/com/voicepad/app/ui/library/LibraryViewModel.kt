@@ -6,11 +6,16 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.voicepad.app.audio.AudioCodec
+import com.voicepad.app.audio.AudioInputPreset
+import com.voicepad.app.audio.MicrophoneCapabilities
 import com.voicepad.app.audio.RecorderController
 import com.voicepad.app.audio.RecorderPhase
 import com.voicepad.app.audio.RecordingSaveCoordinator
 import com.voicepad.app.audio.RecordingSessionState
+import com.voicepad.app.data.db.GroupColorKey
+import com.voicepad.app.data.db.GroupIconKey
 import com.voicepad.app.data.db.RecordingEntity
+import com.voicepad.app.data.db.RecordingGroupEntity
 import com.voicepad.app.data.prefs.UserPreferencesRepository
 import com.voicepad.app.data.repository.RecordingRepository
 import com.voicepad.app.model.WhisperLanguages
@@ -21,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
@@ -31,6 +37,12 @@ enum class DateBucket(val label: String) {
     TODAY("TODAY"),
     YESTERDAY("YESTERDAY"),
     EARLIER("EARLIER"),
+}
+
+sealed interface GroupFilter {
+    data object All : GroupFilter
+    data object Ungrouped : GroupFilter
+    data class ByGroup(val groupId: String) : GroupFilter
 }
 
 data class RecordingDateGroup(
@@ -44,6 +56,8 @@ class LibraryViewModel(
     private val recorderController: RecorderController? = null,
     private val recordingSaveCoordinator: RecordingSaveCoordinator? = null,
     private val userPreferencesRepository: UserPreferencesRepository? = null,
+    private val microphoneCapabilities: StateFlow<MicrophoneCapabilities> =
+        MutableStateFlow(MicrophoneCapabilities()),
 ) : ViewModel() {
 
     private val _searchQuery = MutableStateFlow("")
@@ -58,13 +72,14 @@ class LibraryViewModel(
     private val _selectedIds = MutableStateFlow<Set<String>>(emptySet())
     val selectedIds: StateFlow<Set<String>> = _selectedIds.asStateFlow()
 
-    val recordings: StateFlow<List<RecordingEntity>> = _searchQuery
-        .flatMapLatest { query -> recordingRepository.search(query) }
+    private val _selectedGroupFilter = MutableStateFlow<GroupFilter>(GroupFilter.All)
+    val selectedGroupFilter: StateFlow<GroupFilter> = _selectedGroupFilter.asStateFlow()
+
+    val groups: StateFlow<List<RecordingGroupEntity>> = recordingRepository.observeGroups()
         .onEach { list ->
-            _hasLoaded.value = true
-            val validIds = list.mapTo(HashSet()) { it.id }
-            _selectedIds.update { current ->
-                if (current.isEmpty()) current else current.intersect(validIds)
+            val currentFilter = _selectedGroupFilter.value
+            if (currentFilter is GroupFilter.ByGroup && list.none { it.id == currentFilter.groupId }) {
+                _selectedGroupFilter.value = GroupFilter.All
             }
         }
         .stateIn(
@@ -72,6 +87,59 @@ class LibraryViewModel(
             started = SharingStarted.WhileSubscribed(5_000),
             initialValue = emptyList(),
         )
+
+    private val searchResults: StateFlow<List<RecordingEntity>> = _searchQuery
+        .flatMapLatest { query -> recordingRepository.search(query) }
+        .onEach { _hasLoaded.value = true }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList(),
+        )
+
+    val allRecordingsCount: StateFlow<Int> = searchResults
+        .combine(_selectedGroupFilter) { list, _ -> list.size }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = 0,
+        )
+
+    val recordings: StateFlow<List<RecordingEntity>> = combine(
+        searchResults,
+        _selectedGroupFilter,
+    ) { list, filter ->
+        when (filter) {
+            GroupFilter.All -> list
+            GroupFilter.Ungrouped -> list.filter { it.groupId == null }
+            is GroupFilter.ByGroup -> list.filter { it.groupId == filter.groupId }
+        }
+    }.onEach { filtered ->
+        val validIds = filtered.mapTo(HashSet()) { it.id }
+        _selectedIds.update { current ->
+            if (current.isEmpty()) current else current.intersect(validIds)
+        }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList(),
+    )
+
+    val groupCounts: StateFlow<Map<String, Int>> = combine(
+        recordingRepository.observeAll(),
+        groups,
+    ) { all, _ ->
+        val counts = mutableMapOf<String, Int>()
+        all.forEach { rec ->
+            val key = rec.groupId ?: UNGROUPED_COUNT_KEY
+            counts[key] = (counts[key] ?: 0) + 1
+        }
+        counts
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyMap(),
+    )
 
     private val fallbackSession = MutableStateFlow(RecordingSessionState())
     val recordingSession: StateFlow<RecordingSessionState> =
@@ -95,15 +163,22 @@ class LibraryViewModel(
     private val _bitrateKbps = MutableStateFlow(AudioCodec.OPUS.defaultBitrateKbps)
     val bitrateKbps: StateFlow<Int> = _bitrateKbps.asStateFlow()
 
+    private val _channelCount = MutableStateFlow(1)
+    private val _inputPreset = MutableStateFlow(AudioInputPreset.STANDARD)
+
     @Volatile
     private var hasUserOverriddenLanguage = false
 
     init {
         userPreferencesRepository?.let { repo ->
             viewModelScope.launch {
-                repo.preferencesFlow.collect { prefs ->
+                combine(repo.preferencesFlow, microphoneCapabilities) { prefs, micCaps ->
+                    prefs to micCaps
+                }.collect { (prefs, micCaps) ->
                     _audioCodec.value = prefs.audioCodec
                     _bitrateKbps.value = prefs.audioBitrateKbps
+                    _channelCount.value = prefs.resolvedChannelCount(micCaps)
+                    _inputPreset.value = prefs.audioInputPreset
                     val currentPhase = recorderController?.state?.value?.phase ?: RecorderPhase.IDLE
                     if (!hasUserOverriddenLanguage && currentPhase == RecorderPhase.IDLE) {
                         val normalizedTask = normalizeTask(prefs.defaultTask)
@@ -125,6 +200,49 @@ class LibraryViewModel(
                     _selectedTask.value = task
                 }
             }
+        }
+    }
+
+    fun selectGroupFilter(filter: GroupFilter) {
+        _selectedGroupFilter.value = filter
+        clearSelection()
+    }
+
+    fun createGroup(
+        name: String,
+        colorKey: String = GroupColorKey.TERRACOTTA.key,
+        iconKey: String = GroupIconKey.FOLDER.key,
+        onCreated: ((RecordingGroupEntity) -> Unit)? = null,
+    ) {
+        viewModelScope.launch {
+            val created = recordingRepository.createGroup(
+                name = name,
+                colorKey = colorKey,
+                iconKey = iconKey,
+                sortOrder = groups.value.size,
+            )
+            if (created != null) {
+                onCreated?.invoke(created)
+            }
+        }
+    }
+
+    fun updateGroup(group: RecordingGroupEntity) {
+        viewModelScope.launch {
+            recordingRepository.updateGroup(group)
+        }
+    }
+
+    fun deleteGroup(groupId: String) {
+        viewModelScope.launch {
+            recordingRepository.deleteGroup(groupId)
+        }
+    }
+
+    fun assignGroupToRecordings(recordingIds: Collection<String>, groupId: String?) {
+        if (recordingIds.isEmpty()) return
+        viewModelScope.launch {
+            recordingRepository.assignGroup(recordingIds, groupId)
         }
     }
 
@@ -188,9 +306,13 @@ class LibraryViewModel(
         val controller = recorderController ?: return
         if (controller.state.value.phase != RecorderPhase.IDLE) return
         clearSelection()
+        val activeGroupId = (_selectedGroupFilter.value as? GroupFilter.ByGroup)?.groupId
         controller.startRecording(
             codec = _audioCodec.value,
             bitrateKbps = _bitrateKbps.value,
+            channelCount = _channelCount.value,
+            inputPreset = _inputPreset.value,
+            targetGroupId = activeGroupId,
             languageCode = _selectedLanguage.value,
             task = _selectedTask.value,
         )
@@ -238,6 +360,8 @@ class LibraryViewModel(
         }
 
     companion object {
+        const val UNGROUPED_COUNT_KEY = "__ungrouped__"
+
         internal fun groupRecordingsByDate(
             recordings: List<RecordingEntity>,
             nowMs: Long = System.currentTimeMillis(),
@@ -274,6 +398,7 @@ class LibraryViewModel(
             recorderController: RecorderController,
             recordingSaveCoordinator: RecordingSaveCoordinator,
             userPreferencesRepository: UserPreferencesRepository,
+            microphoneCapabilities: StateFlow<MicrophoneCapabilities>,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 LibraryViewModel(
@@ -281,6 +406,7 @@ class LibraryViewModel(
                     recorderController = recorderController,
                     recordingSaveCoordinator = recordingSaveCoordinator,
                     userPreferencesRepository = userPreferencesRepository,
+                    microphoneCapabilities = microphoneCapabilities,
                 )
             }
         }

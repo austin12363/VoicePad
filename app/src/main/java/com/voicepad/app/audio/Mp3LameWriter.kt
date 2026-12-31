@@ -21,21 +21,25 @@ import java.io.FileOutputStream
 import kotlin.math.abs
 
 /**
- * Pure-Java LAME (`de.sciss:jump3r`) streaming MP3 encoder for mono 16-bit PCM.
- * Uses `de.sciss.jump3r.mp3.*` directly to avoid `lowlevel.LameEncoder`'s
+ * Pure-Java LAME (`de.sciss:jump3r`) streaming MP3 encoder for mono or interleaved
+ * stereo 16-bit PCM. Uses `de.sciss.jump3r.mp3.*` directly to avoid `lowlevel.LameEncoder`'s
  * desktop-only `javax.sound.sampled` dependency.
  */
 class Mp3LameWriter(
     override val outputFile: File,
     override val sampleRateHz: Int,
     override val bitrateKbps: Int,
+    channelCount: Int = 1,
 ) : AudioFileWriter {
+
+    override val channelCount: Int = channelCount.coerceIn(1, 2)
 
     private val lame = Lame()
     private val gfp: LameGlobalFlags
     private val outputStream: BufferedOutputStream
 
     private var left = IntArray(0)
+    private var right = IntArray(0)
     private var outBuf = ByteArray(MIN_OUT_BUFFER_BYTES)
     private var closed = false
 
@@ -69,10 +73,10 @@ class Mp3LameWriter(
         vbr.setModules(lame, bs, ver)
 
         gfp = lame.lame_init()
-        gfp.num_channels = 1
+        gfp.num_channels = this.channelCount
         gfp.in_samplerate = sampleRateHz
         gfp.out_samplerate = outSampleRate
-        gfp.mode = MPEGMode.MONO
+        gfp.mode = if (this.channelCount == 2) MPEGMode.JOINT_STEREO else MPEGMode.MONO
         gfp.quality = 5
         gfp.bWriteVbrTag = false
         gfp.write_id3tag_automatic = false
@@ -93,29 +97,42 @@ class Mp3LameWriter(
         }
 
         val initRes = lame.lame_init_params(gfp)
-        check(initRes >= 0) { "lame_init_params failed with code $initRes (rate=$sampleRateHz, out=$outSampleRate, brate=$clampedBitrate)" }
+        check(initRes >= 0) { "lame_init_params failed with code $initRes (rate=$sampleRateHz, ch=${this.channelCount}, out=$outSampleRate, brate=$clampedBitrate)" }
 
         outputStream = BufferedOutputStream(FileOutputStream(outputFile), STREAM_BUFFER_BYTES)
     }
 
     override fun writePcm(samples: ShortArray, count: Int) {
         if (closed || count <= 0) return
-        val frames = minOf(count, samples.size)
+        val safeCount = minOf(count, samples.size)
+        val frames = safeCount / channelCount
         if (frames <= 0) return
 
         if (left.size < frames) {
             left = IntArray(frames)
+        }
+        if (channelCount == 2 && right.size < frames) {
+            right = IntArray(frames)
         }
         val requiredOut = maxOf(MIN_OUT_BUFFER_BYTES, (frames * 5) / 4 + 7_200)
         if (outBuf.size < requiredOut) {
             outBuf = ByteArray(requiredOut)
         }
 
-        for (i in 0 until frames) {
-            left[i] = samples[i].toInt() shl 16
+        val rightBuffer = if (channelCount == 2) {
+            for (i in 0 until frames) {
+                left[i] = samples[i * 2].toInt() shl 16
+                right[i] = samples[i * 2 + 1].toInt() shl 16
+            }
+            right
+        } else {
+            for (i in 0 until frames) {
+                left[i] = samples[i].toInt() shl 16
+            }
+            left
         }
 
-        val bytesEncoded = lame.lame_encode_buffer_int(gfp, left, left, frames, outBuf, 0, outBuf.size)
+        val bytesEncoded = lame.lame_encode_buffer_int(gfp, left, rightBuffer, frames, outBuf, 0, outBuf.size)
         if (bytesEncoded > 0) {
             outputStream.write(outBuf, 0, bytesEncoded)
         } else if (bytesEncoded < 0) {

@@ -42,7 +42,7 @@ import kotlinx.coroutines.withContext
 /**
  * Foreground microphone recording service powered by a single [AudioRecord]
  * PCM capture stream encoding directly to Opus `.ogg`, AAC `.m4a`, or MP3 `.mp3`
- * with smooth 20 Hz waveform sampling and saved peak history.
+ * in mono or true stereo with graceful fallback and smooth 20 Hz waveform sampling.
  */
 class AudioRecorderService : LifecycleService() {
 
@@ -63,6 +63,9 @@ class AudioRecorderService : LifecycleService() {
 
     private var activeCodec: AudioCodec = AudioCodec.OPUS
     private var activeBitrateKbps: Int = AudioCodec.OPUS.defaultBitrateKbps
+    private var activeChannelCount: Int = 1
+    private var activeInputPreset: AudioInputPreset = AudioInputPreset.STANDARD
+    private var activeTargetGroupId: String? = null
 
     private var tickerJob: Job? = null
     private var captureJob: Job? = null
@@ -127,12 +130,17 @@ class AudioRecorderService : LifecycleService() {
         val bitrateKbps = codec.clampBitrateKbps(
             intent.getIntExtra(EXTRA_BITRATE_KBPS, codec.defaultBitrateKbps),
         )
+        val requestedChannels = intent.getIntExtra(EXTRA_CHANNEL_COUNT, 1).coerceIn(1, 2)
+        val requestedPreset = AudioInputPreset.fromName(intent.getStringExtra(EXTRA_INPUT_PRESET))
+        val targetGroupId = intent.getStringExtra(EXTRA_TARGET_GROUP_ID)?.takeIf { it.isNotBlank() }
         val languageCode = intent.getStringExtra(EXTRA_LANGUAGE_CODE).orEmpty().trim()
         val task = intent.getStringExtra(EXTRA_TASK).orEmpty().ifBlank { "transcribe" }
-        val sampleRateHz = codec.captureSampleRateHz(bitrateKbps)
 
         activeCodec = codec
         activeBitrateKbps = bitrateKbps
+        activeChannelCount = requestedChannels
+        activeInputPreset = requestedPreset
+        activeTargetGroupId = targetGroupId
         controller.setLanguageAndTask(languageCode, task)
 
         val file = try {
@@ -159,39 +167,14 @@ class AudioRecorderService : LifecycleService() {
 
         requestAudioFocus()
 
-        val writer: AudioFileWriter
-        val record: AudioRecord
-        try {
-            writer = AudioFileWriterFactory.create(
+        val initialized = try {
+            initializeCaptureAndWriter(
+                file = file,
                 codec = codec,
-                outputFile = file,
-                sampleRateHz = sampleRateHz,
                 bitrateKbps = bitrateKbps,
+                requestedChannels = requestedChannels,
+                requestedPreset = requestedPreset,
             )
-            val minBufferBytes = AudioRecord.getMinBufferSize(
-                sampleRateHz,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-            )
-            if (minBufferBytes <= 0) {
-                writer.abort()
-                error("Microphone does not support ${sampleRateHz / 1000} kHz mono capture")
-            }
-            val frameBytes = ((sampleRateHz * CAPTURE_FRAME_MS) / 1_000) * 2
-            val bufferBytes = maxOf(minBufferBytes * 2, frameBytes * 4)
-            record = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                sampleRateHz,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                bufferBytes,
-            )
-            if (record.state != AudioRecord.STATE_INITIALIZED) {
-                record.release()
-                writer.abort()
-                error("Could not initialize microphone recorder")
-            }
-            record.startRecording()
         } catch (t: Throwable) {
             abandonAudioFocus()
             file.delete()
@@ -199,6 +182,11 @@ class AudioRecorderService : LifecycleService() {
             failAndStop(t.localizedMessage ?: "Could not start audio recorder")
             return
         }
+
+        val record = initialized.record
+        val writer = initialized.writer
+        activeChannelCount = initialized.actualChannels
+        activeInputPreset = initialized.actualPreset
 
         audioFileWriter = writer
         audioRecord = record
@@ -223,25 +211,129 @@ class AudioRecorderService : LifecycleService() {
                 errorMessage = null,
                 audioCodec = codec,
                 bitrateKbps = bitrateKbps,
+                channelCount = initialized.actualChannels,
+                inputPreset = initialized.actualPreset,
+                targetGroupId = targetGroupId,
                 activeLanguageCode = languageCode,
                 activeTask = task,
             )
         }
 
-        startCaptureLoop(record, writer, sampleRateHz)
+        startCaptureLoop(record, writer, initialized.sampleRateHz, initialized.actualChannels)
         startTicker()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun initializeCaptureAndWriter(
+        file: File,
+        codec: AudioCodec,
+        bitrateKbps: Int,
+        requestedChannels: Int,
+        requestedPreset: AudioInputPreset,
+    ): CaptureInitResult {
+        val candidatePairs = buildList {
+            add(requestedChannels to requestedPreset)
+            if (requestedPreset != AudioInputPreset.STANDARD) {
+                add(requestedChannels to AudioInputPreset.STANDARD)
+            }
+            if (requestedChannels == 2) {
+                add(1 to AudioInputPreset.STANDARD)
+            }
+        }
+
+        var lastError: Throwable? = null
+        for ((channels, preset) in candidatePairs) {
+            val sampleRateHz = codec.captureSampleRateHz(bitrateKbps, channels)
+            val channelConfig = if (channels == 2) {
+                AudioFormat.CHANNEL_IN_STEREO
+            } else {
+                AudioFormat.CHANNEL_IN_MONO
+            }
+            val minBufferBytes = AudioRecord.getMinBufferSize(
+                sampleRateHz,
+                channelConfig,
+                AudioFormat.ENCODING_PCM_16BIT,
+            )
+            if (minBufferBytes <= 0) {
+                lastError = IllegalStateException(
+                    "Microphone does not support ${sampleRateHz / 1000} kHz ${if (channels == 2) "stereo" else "mono"} capture",
+                )
+                continue
+            }
+
+            val frameBytes = ((sampleRateHz * CAPTURE_FRAME_MS) / 1_000) * channels * 2
+            val bufferBytes = maxOf(minBufferBytes * 2, frameBytes * 4)
+
+            val candidateRecord = try {
+                AudioRecord(
+                    preset.androidAudioSource,
+                    sampleRateHz,
+                    channelConfig,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufferBytes,
+                )
+            } catch (t: Throwable) {
+                lastError = t
+                null
+            }
+
+            if (candidateRecord == null || candidateRecord.state != AudioRecord.STATE_INITIALIZED) {
+                runCatching { candidateRecord?.release() }
+                lastError = IllegalStateException("Could not initialize microphone recorder")
+                continue
+            }
+
+            val writer = try {
+                AudioFileWriterFactory.create(
+                    codec = codec,
+                    outputFile = file,
+                    sampleRateHz = sampleRateHz,
+                    bitrateKbps = bitrateKbps,
+                    channelCount = channels,
+                )
+            } catch (t: Throwable) {
+                runCatching { candidateRecord.release() }
+                lastError = t
+                continue
+            }
+
+            val started = runCatching { candidateRecord.startRecording() }
+            if (started.isFailure) {
+                writer.abort()
+                runCatching { candidateRecord.release() }
+                lastError = started.exceptionOrNull()
+                continue
+            }
+
+            if (channels != requestedChannels || preset != requestedPreset) {
+                Log.w(
+                    TAG,
+                    "Fell back from ${requestedChannels}ch/${requestedPreset.name} to ${channels}ch/${preset.name}",
+                )
+            }
+            return CaptureInitResult(
+                record = candidateRecord,
+                writer = writer,
+                sampleRateHz = sampleRateHz,
+                actualChannels = channels,
+                actualPreset = preset,
+            )
+        }
+
+        throw lastError ?: IllegalStateException("Could not initialize audio recorder")
     }
 
     private fun startCaptureLoop(
         record: AudioRecord,
         writer: AudioFileWriter,
         sampleRateHz: Int,
+        channelCount: Int,
     ) {
         captureJob?.cancel()
         captureJob = lifecycleScope.launch(Dispatchers.IO) {
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
-            val frameSamples = ((sampleRateHz * CAPTURE_FRAME_MS) / 1_000).coerceAtLeast(320)
-            val pcmBuffer = ShortArray(frameSamples)
+            val frameCount = ((sampleRateHz * CAPTURE_FRAME_MS) / 1_000).coerceAtLeast(320)
+            val pcmBuffer = ShortArray(frameCount * channelCount)
 
             while (isActive && isCapturing.get()) {
                 if (phase != RecorderPhase.RECORDING) {
@@ -258,12 +350,17 @@ class AudioRecorderService : LifecycleService() {
                 }
 
                 if (readCount > 0) {
-                    var maxAbs = 0
+                    var sum = 0.0
                     for (i in 0 until readCount) {
-                        val absVal = abs(pcmBuffer[i].toInt())
-                        if (absVal > maxAbs) maxAbs = absVal
+                        sum += pcmBuffer[i].toDouble()
                     }
-                    latestMaxAmplitude = maxAbs
+                    val mean = sum / readCount
+                    var sumSq = 0.0
+                    for (i in 0 until readCount) {
+                        val centered = pcmBuffer[i].toDouble() - mean
+                        sumSq += centered * centered
+                    }
+                    latestMaxAmplitude = kotlin.math.sqrt(sumSq / readCount).toInt().coerceIn(0, 32_767)
 
                     try {
                         writer.writePcm(pcmBuffer, readCount)
@@ -344,6 +441,8 @@ class AudioRecorderService : LifecycleService() {
         val finalElapsedMs = currentElapsedMs()
         val sessionCodec = activeCodec
         val sessionBitrate = activeBitrateKbps
+        val sessionChannels = activeChannelCount
+        val sessionGroupId = activeTargetGroupId
         val currentCaptureJob = captureJob
 
         stopTicker()
@@ -403,6 +502,8 @@ class AudioRecorderService : LifecycleService() {
                     waveformPeaks = waveformPeaks,
                     codec = sessionCodec,
                     bitrateKbps = sessionBitrate,
+                    channelCount = sessionChannels,
+                    groupId = sessionGroupId,
                 ),
             )
             cleanupAndStopSelf(resetToIdle = true)
@@ -483,6 +584,9 @@ class AudioRecorderService : LifecycleService() {
                         estimatedFileSizeBytes = estimatedBytes,
                         currentAmplitude = normalized,
                         liveWaveformBars = liveBars.toList(),
+                        channelCount = activeChannelCount,
+                        inputPreset = activeInputPreset,
+                        targetGroupId = activeTargetGroupId,
                     )
                 }
 
@@ -592,7 +696,8 @@ class AudioRecorderService : LifecycleService() {
         val title = getString(
             if (isPaused) R.string.notification_recording_paused else R.string.notification_recording_title,
         )
-        val contentText = "${formatDuration(elapsedMs)} • ${activeCodec.shortLabel} ${activeBitrateKbps}k • ${formatFileSize(estimatedBytes)}"
+        val chTag = if (activeChannelCount == 2) "STEREO" else "MONO"
+        val contentText = "${formatDuration(elapsedMs)} • $chTag • ${activeCodec.shortLabel} ${activeBitrateKbps}k • ${formatFileSize(estimatedBytes)}"
 
         val openAppIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -660,6 +765,9 @@ class AudioRecorderService : LifecycleService() {
                 errorMessage = message,
                 audioCodec = activeCodec,
                 bitrateKbps = activeBitrateKbps,
+                channelCount = activeChannelCount,
+                inputPreset = activeInputPreset,
+                targetGroupId = null,
                 activeLanguageCode = controller.activeLanguageCode.value,
                 activeTask = controller.activeTask.value,
             )
@@ -706,6 +814,14 @@ class AudioRecorderService : LifecycleService() {
         super.onDestroy()
     }
 
+    private data class CaptureInitResult(
+        val record: AudioRecord,
+        val writer: AudioFileWriter,
+        val sampleRateHz: Int,
+        val actualChannels: Int,
+        val actualPreset: AudioInputPreset,
+    )
+
     companion object {
         const val ACTION_START = "com.voicepad.app.audio.action.START"
         const val ACTION_PAUSE = "com.voicepad.app.audio.action.PAUSE"
@@ -715,6 +831,9 @@ class AudioRecorderService : LifecycleService() {
 
         const val EXTRA_CODEC = "extra_codec"
         const val EXTRA_BITRATE_KBPS = "extra_bitrate_kbps"
+        const val EXTRA_CHANNEL_COUNT = "extra_channel_count"
+        const val EXTRA_INPUT_PRESET = "extra_input_preset"
+        const val EXTRA_TARGET_GROUP_ID = "extra_target_group_id"
         const val EXTRA_LANGUAGE_CODE = "extra_language_code"
         const val EXTRA_TASK = "extra_task"
 

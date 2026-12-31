@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.voicepad.app.audio.AudioCodec
+import com.voicepad.app.audio.AudioInputPreset
+import com.voicepad.app.audio.MicrophoneCapabilities
 import com.voicepad.app.audio.RecorderController
 import com.voicepad.app.audio.RecorderPhase
 import com.voicepad.app.audio.RecordingSaveCoordinator
@@ -17,12 +19,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 class RecorderViewModel(
     private val recorderController: RecorderController,
     private val recordingSaveCoordinator: RecordingSaveCoordinator,
     private val userPreferencesRepository: UserPreferencesRepository,
+    private val microphoneCapabilities: StateFlow<MicrophoneCapabilities> =
+        MutableStateFlow(MicrophoneCapabilities()),
 ) : ViewModel() {
 
     val sessionState: StateFlow<RecordingSessionState> = recorderController.state
@@ -41,14 +46,27 @@ class RecorderViewModel(
     private val _bitrateKbps = MutableStateFlow(AudioCodec.OPUS.defaultBitrateKbps)
     val bitrateKbps: StateFlow<Int> = _bitrateKbps.asStateFlow()
 
+    private val _channelCount = MutableStateFlow(1)
+    val channelCount: StateFlow<Int> = _channelCount.asStateFlow()
+
+    private val _inputPreset = MutableStateFlow(AudioInputPreset.STANDARD)
+    val inputPreset: StateFlow<AudioInputPreset> = _inputPreset.asStateFlow()
+
     @Volatile
     private var hasUserOverriddenSelection = false
 
     init {
         viewModelScope.launch {
-            userPreferencesRepository.preferencesFlow.collect { prefs ->
+            combine(
+                userPreferencesRepository.preferencesFlow,
+                microphoneCapabilities,
+            ) { prefs, micCaps ->
+                prefs to micCaps
+            }.collect { (prefs, micCaps) ->
                 _audioCodec.value = prefs.audioCodec
                 _bitrateKbps.value = prefs.audioBitrateKbps
+                _channelCount.value = prefs.resolvedChannelCount(micCaps)
+                _inputPreset.value = prefs.audioInputPreset
                 if (
                     !hasUserOverriddenSelection &&
                     recorderController.state.value.phase == RecorderPhase.IDLE
@@ -77,6 +95,8 @@ class RecorderViewModel(
             RecorderPhase.IDLE -> recorderController.startRecording(
                 codec = _audioCodec.value,
                 bitrateKbps = _bitrateKbps.value,
+                channelCount = _channelCount.value,
+                inputPreset = _inputPreset.value,
                 languageCode = _selectedLanguage.value,
                 task = _selectedTask.value,
             )
@@ -121,12 +141,14 @@ class RecorderViewModel(
             recorderController: RecorderController,
             recordingSaveCoordinator: RecordingSaveCoordinator,
             userPreferencesRepository: UserPreferencesRepository,
+            microphoneCapabilities: StateFlow<MicrophoneCapabilities>,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 RecorderViewModel(
                     recorderController = recorderController,
                     recordingSaveCoordinator = recordingSaveCoordinator,
                     userPreferencesRepository = userPreferencesRepository,
+                    microphoneCapabilities = microphoneCapabilities,
                 )
             }
         }

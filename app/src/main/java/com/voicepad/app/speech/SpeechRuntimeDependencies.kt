@@ -10,6 +10,8 @@ object SpeechRuntimeDependencies {
     @Volatile var recordingRepository: RecordingRepository? = null
     @Volatile var whisperEngine: WhisperEngine? = null
     @Volatile var modelManager: ModelManager? = null
+    @Volatile var speakerDiarizerEngine: SpeakerDiarizerEngine? = null
+    @Volatile var aiTitleEngine: AiTitleEngine? = null
 
     // Fallback factory hook in case WorkManager spins up in a fresh process:
     @Volatile var initializer: ((Context) -> Unit)? = null
@@ -18,7 +20,9 @@ object SpeechRuntimeDependencies {
         if (
             recordingRepository != null &&
             whisperEngine != null &&
-            modelManager != null
+            modelManager != null &&
+            speakerDiarizerEngine != null &&
+            aiTitleEngine != null
         ) {
             return
         }
@@ -27,15 +31,19 @@ object SpeechRuntimeDependencies {
             if (
                 recordingRepository != null &&
                 whisperEngine != null &&
-                modelManager != null
+                modelManager != null &&
+                speakerDiarizerEngine != null &&
+                aiTitleEngine != null
             ) {
                 return
             }
             initializer?.invoke(appContext)
             val capabilities = modelManager?.deviceCapabilities ?: DeviceTierDetector.detect(appContext)
             if (recordingRepository == null) {
+                val db = VoicePadDatabase.getInstance(appContext)
                 recordingRepository = RecordingRepository(
-                    VoicePadDatabase.getInstance(appContext).recordingDao(),
+                    dao = db.recordingDao(),
+                    groupDao = db.recordingGroupDao(),
                 )
             }
             if (modelManager == null) {
@@ -43,6 +51,12 @@ object SpeechRuntimeDependencies {
             }
             if (whisperEngine == null) {
                 whisperEngine = WhisperEngine(appContext, capabilities)
+            }
+            if (speakerDiarizerEngine == null) {
+                speakerDiarizerEngine = SpeakerDiarizerEngine(appContext, capabilities)
+            }
+            if (aiTitleEngine == null) {
+                aiTitleEngine = AiTitleEngine(appContext, capabilities)
             }
         }
     }

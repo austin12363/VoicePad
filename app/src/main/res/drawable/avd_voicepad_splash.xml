@@ -1,0 +1,196 @@
+<?xml version="1.0" encoding="utf-8"?>
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt">
+
+    <aapt:attr name="android:drawable">
+        <vector
+            android:width="108dp"
+            android:height="108dp"
+            android:viewportWidth="108"
+            android:viewportHeight="108">
+            <group
+                android:name="bar1"
+                android:pivotX="34"
+                android:pivotY="54"
+                android:scaleY="0.18">
+                <path
+                    android:pathData="M34,47 L34,61"
+                    android:strokeColor="#C4492D"
+                    android:strokeLineCap="round"
+                    android:strokeWidth="5.5" />
+            </group>
+            <group
+                android:name="bar2"
+                android:pivotX="44"
+                android:pivotY="54"
+                android:scaleY="0.18">
+                <path
+                    android:pathData="M44,38 L44,70"
+                    android:strokeColor="#C4492D"
+                    android:strokeLineCap="round"
+                    android:strokeWidth="5.5" />
+            </group>
+            <group
+                android:name="bar3"
+                android:pivotX="54"
+                android:pivotY="54"
+                android:scaleY="0.18">
+                <path
+                    android:pathData="M54,33 L54,75"
+                    android:strokeColor="#C4492D"
+                    android:strokeLineCap="round"
+                    android:strokeWidth="5.5" />
+            </group>
+            <group
+                android:name="bar4"
+                android:pivotX="64"
+                android:pivotY="54"
+                android:scaleY="0.18">
+                <path
+                    android:pathData="M64,43 L64,65"
+                    android:strokeColor="#C4492D"
+                    android:strokeLineCap="round"
+                    android:strokeWidth="5.5" />
+            </group>
+            <group
+                android:name="dot"
+                android:pivotX="74.5"
+                android:pivotY="54"
+                android:scaleX="0"
+                android:scaleY="0">
+                <path
+                    android:fillColor="#C4492D"
+                    android:pathData="M70.5,54 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0 z" />
+            </group>
+        </vector>
+    </aapt:attr>
+
+    <target android:name="bar1">
+        <aapt:attr name="android:animation">
+            <set android:ordering="sequentially">
+                <objectAnimator
+                    android:duration="260"
+                    android:interpolator="@android:interpolator/fast_out_slow_in"
+                    android:propertyName="scaleY"
+                    android:startOffset="0"
+                    android:valueFrom="0.18"
+                    android:valueTo="1.18"
+                    android:valueType="floatType" />
+                <objectAnimator
+                    android:duration="160"
+                    android:interpolator="@android:interpolator/fast_out_slow_in"
+                    android:propertyName="scaleY"
+                    android:valueFrom="1.18"
+                    android:valueTo="1.0"
+                    android:valueType="floatType" />
+            </set>
+        </aapt:attr>
+    </target>
+
+    <target android:name="bar2">
+        <aapt:attr name="android:animation">
+            <set android:ordering="sequentially">
+                <objectAnimator
+                    android:duration="260"
+                    android:interpolator="@android:interpolator/fast_out_slow_in"
+                    android:propertyName="scaleY"
+                    android:startOffset="60"
+                    android:valueFrom="0.18"
+                    android:valueTo="1.18"
+                    android:valueType="floatType" />
+                <objectAnimator
+                    android:duration="160"
+                    android:interpolator="@android:interpolator/fast_out_slow_in"
+                    android:propertyName="scaleY"
+                    android:valueFrom="1.18"
+                    android:valueTo="1.0"
+                    android:valueType="floatType" />
+            </set>
+        </aapt:attr>
+    </target>
+
+    <target android:name="bar3">
+        <aapt:attr name="android:animation">
+            <set android:ordering="sequentially">
+                <objectAnimator
+                    android:duration="260"
+                    android:interpolator="@android:interpolator/fast_out_slow_in"
+                    android:propertyName="scaleY"
+                    android:startOffset="120"
+                    android:valueFrom="0.18"
+                    android:valueTo="1.18"
+                    android:valueType="floatType" />
+                <objectAnimator
+                    android:duration="160"
+                    android:interpolator="@android:interpolator/fast_out_slow_in"
+                    android:propertyName="scaleY"
+                    android:valueFrom="1.18"
+                    android:valueTo="1.0"
+                    android:valueType="floatType" />
+            </set>
+        </aapt:attr>
+    </target>
+
+    <target android:name="bar4">
+        <aapt:attr name="android:animation">
+            <set android:ordering="sequentially">
+                <objectAnimator
+                    android:duration="260"
+                    android:interpolator="@android:interpolator/fast_out_slow_in"
+                    android:propertyName="scaleY"
+                    android:startOffset="180"
+                    android:valueFrom="0.18"
+                    android:valueTo="1.18"
+                    android:valueType="floatType" />
+                <objectAnimator
+                    android:duration="160"
+                    android:interpolator="@android:interpolator/fast_out_slow_in"
+                    android:propertyName="scaleY"
+                    android:valueFrom="1.18"
+                    android:valueTo="1.0"
+                    android:valueType="floatType" />
+            </set>
+        </aapt:attr>
+    </target>
+
+    <target android:name="dot">
+        <aapt:attr name="android:animation">
+            <set android:ordering="together">
+                <set android:ordering="sequentially">
+                    <objectAnimator
+                        android:duration="200"
+                        android:interpolator="@android:interpolator/fast_out_slow_in"
+                        android:propertyName="scaleX"
+                        android:startOffset="240"
+                        android:valueFrom="0"
+                        android:valueTo="1.25"
+                        android:valueType="floatType" />
+                    <objectAnimator
+                        android:duration="120"
+                        android:interpolator="@android:interpolator/fast_out_slow_in"
+                        android:propertyName="scaleX"
+                        android:valueFrom="1.25"
+                        android:valueTo="1.0"
+                        android:valueType="floatType" />
+                </set>
+                <set android:ordering="sequentially">
+                    <objectAnimator
+                        android:duration="200"
+                        android:interpolator="@android:interpolator/fast_out_slow_in"
+                        android:propertyName="scaleY"
+                        android:startOffset="240"
+                        android:valueFrom="0"
+                        android:valueTo="1.25"
+                        android:valueType="floatType" />
+                    <objectAnimator
+                        android:duration="120"
+                        android:interpolator="@android:interpolator/fast_out_slow_in"
+                        android:propertyName="scaleY"
+                        android:valueFrom="1.25"
+                        android:valueTo="1.0"
+                        android:valueType="floatType" />
+                </set>
+            </set>
+        </aapt:attr>
+    </target>
+</animated-vector>

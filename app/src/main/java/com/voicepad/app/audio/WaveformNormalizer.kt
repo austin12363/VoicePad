@@ -1,11 +1,13 @@
 package com.voicepad.app.audio
 
 import kotlin.math.log10
+import kotlin.math.pow
 import kotlin.math.sqrt
 
 /**
- * Maps raw Android microphone amplitudes and recorded peak sequences onto a
- * perceptually balanced `[0.05f, 1.0f]` range suitable for waveform rendering.
+ * Maps raw Android microphone RMS amplitudes and recorded peak sequences onto a
+ * perceptually balanced `[0.05f, 1.0f]` range so quiet room tone rests low while
+ * normal speech breathes dynamically across the meter.
  */
 object WaveformNormalizer {
 
@@ -13,18 +15,22 @@ object WaveformNormalizer {
     const val MAX_BAR_HEIGHT: Float = 1.0f
 
     private const val MAX_RAW_AMPLITUDE: Double = 32_767.0
-    private const val NOISE_FLOOR_DB: Double = -60.0
+    private const val NOISE_FLOOR_DB: Double = -44.0
+    private const val CEILING_DB: Double = -2.0
+    private const val PERCEPTUAL_GAMMA: Double = 1.65
 
     /**
-     * Scales Android `MediaRecorder.maxAmplitude` (`0..32767`) onto a logarithmic
-     * dB curve within `0.05f..1.0f`. Zero and negative values clamp to `0.05f`.
+     * Scales 16-bit PCM RMS amplitude (`0..32767`) onto a realistic speech dB curve
+     * with gentle perceptual gamma within `0.05f..1.0f`. Ambient hiss below -44 dBFS
+     * clamps cleanly to `0.05f`.
      */
     fun normalizeAmplitude(rawAmplitude: Int): Float {
         if (rawAmplitude <= 0) return MIN_BAR_HEIGHT
         val clamped = rawAmplitude.toDouble().coerceAtMost(MAX_RAW_AMPLITUDE)
         val db = 20.0 * log10(clamped / MAX_RAW_AMPLITUDE)
-        val normalized = ((db - NOISE_FLOOR_DB) / -NOISE_FLOOR_DB).coerceIn(0.0, 1.0)
-        val scaled = MIN_BAR_HEIGHT + normalized * (MAX_BAR_HEIGHT - MIN_BAR_HEIGHT)
+        val linearDb = ((db - NOISE_FLOOR_DB) / (CEILING_DB - NOISE_FLOOR_DB)).coerceIn(0.0, 1.0)
+        val shaped = linearDb.pow(PERCEPTUAL_GAMMA)
+        val scaled = MIN_BAR_HEIGHT + shaped * (MAX_BAR_HEIGHT - MIN_BAR_HEIGHT)
         return scaled.toFloat().coerceIn(MIN_BAR_HEIGHT, MAX_BAR_HEIGHT)
     }
 

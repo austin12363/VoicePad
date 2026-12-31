@@ -7,4 +7,6 @@ data class RecordingCompletedResult(
     val waveformPeaks: List<Float>,
     val codec: AudioCodec = AudioCodec.OPUS,
     val bitrateKbps: Int = AudioCodec.OPUS.defaultBitrateKbps,
+    val channelCount: Int = 1,
+    val groupId: String? = null,
 )

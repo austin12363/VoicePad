@@ -33,8 +33,13 @@ class WaveformNormalizerTest {
                 normalized[i - 1] <= normalized[i],
             )
         }
-        // Confirm logarithmic compression lifts moderate speech above linear ratio.
-        assertTrue(WaveformNormalizer.normalizeAmplitude(3_277) > 0.5f)
+        // Ambient hiss below -44 dBFS (e.g. ~150 RMS) stays flat at minimum floor.
+        assertEquals(0.05f, WaveformNormalizer.normalizeAmplitude(150), 1e-6f)
+        // Moderate speech rises smoothly without pegging at max.
+        val moderate = WaveformNormalizer.normalizeAmplitude(3_277)
+        val loud = WaveformNormalizer.normalizeAmplitude(12_000)
+        assertTrue("Expected moderate speech in 0.25..0.60, got $moderate", moderate in 0.25f..0.60f)
+        assertTrue("Expected loud speech > 0.65, got $loud", loud > 0.65f)
     }
 
     @Test

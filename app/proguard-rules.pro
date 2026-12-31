@@ -44,3 +44,7 @@
 -dontwarn javax.sound.sampled.**
 -dontwarn de.sciss.jump3r.lowlevel.**
 -dontwarn de.sciss.jump3r.Main
+
+# llama.cpp Android JNI bridge (optional Gemma 3 270M title generator)
+-keep class dev.ffmpegkit.llama.LlamaJNI { *; }
+-keep public class dev.ffmpegkit.llama.** { public *; }

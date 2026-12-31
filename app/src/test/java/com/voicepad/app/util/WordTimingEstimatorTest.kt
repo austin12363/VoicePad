@@ -1,5 +1,9 @@
 package com.voicepad.app.util
 
+import com.voicepad.app.data.db.TranscriptSegment
+import com.voicepad.app.data.db.WordTiming
+import kotlin.math.PI
+import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -52,5 +56,80 @@ class WordTimingEstimatorTest {
         assertEquals(2, zeroWords.size)
         assertEquals(500L, zeroWords[0].startMs)
         assertEquals(500L, zeroWords[1].endMs)
+    }
+
+    @Test
+    fun trimSpeechBoundsTightensLeadingAndTrailingSilence() {
+        val sampleRate = 16_000
+        // 3s clip: 1s silence, 1s speech burst, 1s silence
+        val samples = FloatArray(sampleRate * 3)
+        for (i in sampleRate until sampleRate * 2) {
+            samples[i] = (0.35 * sin(2.0 * PI * 300.0 * i / sampleRate)).toFloat()
+        }
+        val (trimmedStart, trimmedEnd) = WordTimingEstimator.trimSpeechBounds(
+            samples16k = samples,
+            chunkStartMs = 0L,
+            chunkEndMs = 3_000L,
+            sampleRate = sampleRate,
+        )
+        assertTrue("Expected trimmedStart near 920ms, got $trimmedStart", trimmedStart in 800L..1_050L)
+        assertTrue("Expected trimmedEnd near 2080ms, got $trimmedEnd", trimmedEnd in 1_950L..2_200L)
+    }
+
+    @Test
+    fun alignWordsWithAudioTracksSpeechBurstsAcrossMidSentencePause() {
+        val sampleRate = 16_000
+        // 4s clip: burst 1 (0.5..1.5s), silence (1.5..2.5s), burst 2 (2.5..3.5s)
+        val samples = FloatArray(sampleRate * 4)
+        for (i in (sampleRate * 0.5).toInt() until (sampleRate * 1.5).toInt()) {
+            samples[i] = (0.35 * sin(2.0 * PI * 280.0 * i / sampleRate)).toFloat()
+        }
+        for (i in (sampleRate * 2.5).toInt() until (sampleRate * 3.5).toInt()) {
+            samples[i] = (0.35 * sin(2.0 * PI * 320.0 * i / sampleRate)).toFloat()
+        }
+
+        val aligned = WordTimingEstimator.alignWordsWithAudio(
+            segmentText = "alpha beta gamma delta",
+            samples16k = samples,
+            chunkStartMs = 0L,
+            chunkEndMs = 4_000L,
+            sampleRate = sampleRate,
+        )
+        assertEquals(4, aligned.wordTimings.size)
+        assertTrue(aligned.trimmedStartMs >= 350L)
+        assertTrue(aligned.trimmedEndMs <= 3_650L)
+        // Burst 2 starts at 2.5s, so "gamma" should land near or after the pause rather than linearly at ~2.0s.
+        assertTrue(
+            "Expected third word to start after/near silence, got ${aligned.wordTimings[2].startMs}",
+            aligned.wordTimings[2].startMs >= 2_200L,
+        )
+        val timedWords = WordTimingEstimator.resolveTimedWords(
+            TranscriptSegment(
+                startMs = aligned.trimmedStartMs,
+                endMs = aligned.trimmedEndMs,
+                text = "alpha beta gamma delta",
+                wordTimings = aligned.wordTimings,
+            ),
+        )
+        assertEquals(1, WordTimingEstimator.activeWordIndex(timedWords, 2_000L))
+        assertEquals(2, WordTimingEstimator.activeWordIndex(timedWords, 2_550L))
+    }
+
+    @Test
+    fun resolveTimedWordsUsesStoredTimingsWhenCountMatchesElseFallsBack() {
+        val stored = TranscriptSegment(
+            startMs = 0L,
+            endMs = 2_000L,
+            text = "Hello world",
+            wordTimings = listOf(WordTiming(120L, 650L), WordTiming(1_100L, 1_900L)),
+        )
+        val resolved = WordTimingEstimator.resolveTimedWords(stored)
+        assertEquals(120L, resolved[0].startMs)
+        assertEquals(1_100L, resolved[1].startMs)
+
+        val mismatched = stored.copy(wordTimings = listOf(WordTiming(120L, 650L)))
+        val fallback = WordTimingEstimator.resolveTimedWords(mismatched)
+        assertEquals(0L, fallback[0].startMs)
+        assertEquals(2_000L, fallback[1].endMs)
     }
 }

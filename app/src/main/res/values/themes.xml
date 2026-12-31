@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <color name="voicepad_alabaster">#F9F7F2</color>
+    <color name="voicepad_charcoal">#131311</color>
+
     <style name="Theme.VoicePad" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
@@ -7,5 +10,10 @@
         <item name="android:windowBackground">@color/voicepad_alabaster</item>
     </style>
 
-    <color name="voicepad_alabaster">#F9F7F2</color>
+    <style name="Theme.VoicePad.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/voicepad_alabaster</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/avd_voicepad_splash</item>
+        <item name="windowSplashScreenAnimationDuration">700</item>
+        <item name="postSplashScreenTheme">@style/Theme.VoicePad</item>
+    </style>
 </resources>

@@ -1,14 +1,13 @@
 package com.voicepad.app.audio
 
 import android.content.Context
+import android.text.format.DateFormat
 import com.voicepad.app.data.db.RecordingEntity
 import com.voicepad.app.data.db.TranscriptionStatus
 import com.voicepad.app.data.db.encodeWaveformPeaks
 import com.voicepad.app.data.repository.RecordingRepository
 import com.voicepad.app.speech.TranscriptionWorker
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import com.voicepad.app.util.TitleGenerator
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,9 +65,10 @@ class RecordingSaveCoordinator(
         _isSaving.value = true
         try {
             val nowMs = System.currentTimeMillis()
+            val is24Hour = DateFormat.is24HourFormat(appContext)
             val entity = RecordingEntity(
                 id = UUID.randomUUID().toString(),
-                title = formatDefaultTitle(nowMs),
+                title = TitleGenerator.formatFallbackTitle(nowMs, is24Hour = is24Hour),
                 filePath = result.filePath,
                 createdAtEpochMs = nowMs,
                 durationMs = result.durationMs,
@@ -77,6 +77,9 @@ class RecordingSaveCoordinator(
                 task = recorderController.activeTask.value,
                 status = TranscriptionStatus.QUEUED,
                 waveformPeaksJson = encodeWaveformPeaks(result.waveformPeaks),
+                groupId = result.groupId,
+                isTitleUserEdited = false,
+                channelCount = result.channelCount.coerceIn(1, 2),
             )
             recordingRepository.upsert(entity)
             TranscriptionWorker.enqueue(
@@ -88,13 +91,6 @@ class RecordingSaveCoordinator(
             _savedRecordingIds.emit(entity.id)
         } finally {
             _isSaving.value = false
-        }
-    }
-
-    companion object {
-        internal fun formatDefaultTitle(epochMs: Long): String {
-            val formatter = SimpleDateFormat("HH:mm", Locale.getDefault())
-            return "Note · ${formatter.format(Date(epochMs))}"
         }
     }
 }

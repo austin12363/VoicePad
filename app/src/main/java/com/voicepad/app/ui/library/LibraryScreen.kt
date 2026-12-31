@@ -5,11 +5,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
+import android.text.format.DateFormat
 import android.widget.Toast
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -20,6 +23,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +40,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -43,12 +48,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Deselect
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.MoreVert
@@ -77,6 +84,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -87,6 +95,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -105,19 +114,26 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.voicepad.app.audio.RecorderPhase
 import com.voicepad.app.data.db.RecordingEntity
+import com.voicepad.app.data.db.RecordingGroupEntity
 import com.voicepad.app.data.db.TranscriptionStatus
 import com.voicepad.app.data.prefs.UserPreferencesRepository
 import com.voicepad.app.model.WhisperLanguages
+import com.voicepad.app.ui.components.CreateOrEditGroupDialog
+import com.voicepad.app.ui.components.GroupBadgePill
+import com.voicepad.app.ui.components.GroupPickerBottomSheet
 import com.voicepad.app.ui.components.LanguageSelectorBottomSheet
 import com.voicepad.app.ui.components.MorphingMiniRecorder
 import com.voicepad.app.ui.components.TranscriptionStatusBadge
+import com.voicepad.app.ui.components.groupColorFor
 import com.voicepad.app.ui.theme.VoicePadTabularStyles
 import com.voicepad.app.util.ExportUtils
+import com.voicepad.app.util.TitleGenerator
 import com.voicepad.app.util.formatDuration
 import com.voicepad.app.util.formatFileSize
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 
 @Composable
 fun LibraryScreen(
@@ -126,12 +142,19 @@ fun LibraryScreen(
     onOpenDetail: (String) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    sharedTransitionScope: SharedTransitionScope? = null,
+    animatedVisibilityScope: AnimatedVisibilityScope? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptics = LocalHapticFeedback.current
+    val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
 
     val recordings by viewModel.recordings.collectAsStateWithLifecycle()
+    val allRecordingsCount by viewModel.allRecordingsCount.collectAsStateWithLifecycle()
+    val groups by viewModel.groups.collectAsStateWithLifecycle()
+    val groupCounts by viewModel.groupCounts.collectAsStateWithLifecycle()
+    val selectedGroupFilter by viewModel.selectedGroupFilter.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val isSearchActive by viewModel.isSearchActive.collectAsStateWithLifecycle()
     val hasLoaded by viewModel.hasLoaded.collectAsStateWithLifecycle()
@@ -144,6 +167,7 @@ fun LibraryScreen(
     val isSelectionMode = selectedIds.isNotEmpty()
     val allSelected = recordings.isNotEmpty() && selectedIds.size == recordings.size
     val isRecorderActive = session.phase != RecorderPhase.IDLE || isSavingRecording
+    val groupsById = remember(groups) { groups.associateBy { it.id } }
 
     var hasMicPermission by remember {
         mutableStateOf(
@@ -157,7 +181,11 @@ fun LibraryScreen(
     var permissionDeniedOnce by remember { mutableStateOf(false) }
     var pendingRenameRecording by remember { mutableStateOf<RecordingEntity?>(null) }
     var pendingDeleteIds by remember { mutableStateOf<Set<String>?>(null) }
+    var pendingGroupAssignIds by remember { mutableStateOf<Set<String>?>(null) }
+    var showCreateGroupDialog by remember { mutableStateOf(false) }
+    var editingGroup by remember { mutableStateOf<RecordingGroupEntity?>(null) }
     var showLanguageSheet by remember { mutableStateOf(false) }
+    var backProgress by remember { mutableFloatStateOf(0f) }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -195,10 +223,18 @@ fun LibraryScreen(
         LibraryViewModel.groupRecordingsByDate(recordings)
     }
 
-    BackHandler(enabled = isSelectionMode || isSearchActive) {
-        when {
-            isSelectionMode -> viewModel.clearSelection()
-            isSearchActive -> viewModel.toggleSearch()
+    PredictiveBackHandler(enabled = isSelectionMode || isSearchActive) { progress ->
+        try {
+            progress.collect { backEvent ->
+                backProgress = backEvent.progress
+            }
+            backProgress = 0f
+            when {
+                isSelectionMode -> viewModel.clearSelection()
+                isSearchActive -> viewModel.toggleSearch()
+            }
+        } catch (_: CancellationException) {
+            backProgress = 0f
         }
     }
 
@@ -222,7 +258,15 @@ fun LibraryScreen(
     }
 
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                if (backProgress > 0f) {
+                    val scale = 1f - (backProgress * 0.03f)
+                    scaleX = scale
+                    scaleY = scale
+                }
+            },
         containerColor = MaterialTheme.colorScheme.surface,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
@@ -288,7 +332,7 @@ fun LibraryScreen(
                                     ),
                                     maxLines = 1,
                                 )
-                                if (recordings.isNotEmpty()) {
+                                if (allRecordingsCount > 0) {
                                     Surface(
                                         shape = CircleShape,
                                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -296,7 +340,7 @@ fun LibraryScreen(
                                         tonalElevation = 0.dp,
                                     ) {
                                         Text(
-                                            text = recordings.size.toString(),
+                                            text = allRecordingsCount.toString(),
                                             style = VoicePadTabularStyles.monoBadge,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
@@ -353,6 +397,22 @@ fun LibraryScreen(
                 .padding(innerPadding),
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
+                // Horizontal Group Filter Chip Bar
+                if (!isSelectionMode && (groups.isNotEmpty() || allRecordingsCount > 0)) {
+                    GroupFilterBar(
+                        groups = groups,
+                        groupCounts = groupCounts,
+                        totalCount = allRecordingsCount,
+                        selectedFilter = selectedGroupFilter,
+                        onSelectFilter = viewModel::selectGroupFilter,
+                        onAddGroup = { showCreateGroupDialog = true },
+                        onLongPressGroup = { group ->
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            editingGroup = group
+                        },
+                    )
+                }
+
                 AnimatedVisibility(
                     visible = showPermissionBanner && !hasMicPermission,
                     enter = fadeIn(tween(180)),
@@ -399,10 +459,15 @@ fun LibraryScreen(
 
                     recordings.isEmpty() -> {
                         val isSearching = isSearchActive && searchQuery.isNotBlank()
+                        val isFilteredByGroup = selectedGroupFilter != GroupFilter.All
                         LibraryEmptyState(
                             isSearchResult = isSearching,
+                            isGroupEmpty = !isSearching && isFilteredByGroup,
                             query = searchQuery,
-                            onClearSearch = viewModel::clearSearch,
+                            onClearAction = {
+                                if (isSearching) viewModel.clearSearch()
+                                else viewModel.selectGroupFilter(GroupFilter.All)
+                            },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(horizontal = 32.dp)
@@ -415,7 +480,7 @@ fun LibraryScreen(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(
                                 top = 4.dp,
-                                bottom = if (isRecorderActive) 224.dp else 112.dp,
+                                bottom = if (isRecorderActive) 236.dp else 112.dp,
                             ),
                         ) {
                             groupedRecordings.forEachIndexed { groupIndex, group ->
@@ -427,7 +492,7 @@ fun LibraryScreen(
                                         modifier = Modifier.padding(
                                             start = 24.dp,
                                             end = 24.dp,
-                                            top = if (groupIndex == 0) 8.dp else 18.dp,
+                                            top = if (groupIndex == 0) 6.dp else 18.dp,
                                             bottom = 8.dp,
                                         ),
                                     )
@@ -442,7 +507,10 @@ fun LibraryScreen(
                                     val isSelected = recording.id in selectedIds
                                     RecordingGroupCard(
                                         recording = recording,
+                                        assignedGroup = recording.groupId?.let { groupsById[it] },
+                                        showGroupChip = selectedGroupFilter == GroupFilter.All,
                                         bucket = group.bucket,
+                                        is24Hour = is24Hour,
                                         isFirst = isFirst,
                                         isLast = isLast,
                                         isSelectionMode = isSelectionMode,
@@ -459,6 +527,7 @@ fun LibraryScreen(
                                             viewModel.enterSelection(recording.id)
                                         },
                                         onRename = { pendingRenameRecording = recording },
+                                        onMoveToGroup = { pendingGroupAssignIds = setOf(recording.id) },
                                         onSelect = { viewModel.enterSelection(recording.id) },
                                         onShare = { shareSelection(listOf(recording)) },
                                         onDelete = { pendingDeleteIds = setOf(recording.id) },
@@ -493,6 +562,7 @@ fun LibraryScreen(
                                 pendingRenameRecording = selectedItems.first()
                             }
                         },
+                        onGroup = { pendingGroupAssignIds = selectedIds.toSet() },
                         onShare = { shareSelection(selectedItems) },
                         onDelete = { pendingDeleteIds = selectedIds.toSet() },
                     )
@@ -510,6 +580,8 @@ fun LibraryScreen(
                             viewModel.selectLanguageAndTask(code, selectedTask)
                         },
                         onOpenLanguageSheet = { showLanguageSheet = true },
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = animatedVisibilityScope,
                     )
                 }
             }
@@ -524,6 +596,60 @@ fun LibraryScreen(
                 viewModel.renameRecording(target.id, newTitle)
             },
             onDismiss = { pendingRenameRecording = null },
+        )
+    }
+
+    pendingGroupAssignIds?.let { targetIds ->
+        val currentCommonGroup = if (targetIds.size == 1) {
+            recordings.firstOrNull { it.id == targetIds.first() }?.groupId
+        } else {
+            null
+        }
+        GroupPickerBottomSheet(
+            groups = groups,
+            currentGroupId = currentCommonGroup,
+            title = if (targetIds.size == 1) "Move to group" else "Group ${targetIds.size} recordings",
+            onSelectGroup = { groupId ->
+                pendingGroupAssignIds = null
+                viewModel.assignGroupToRecordings(targetIds, groupId)
+                if (isSelectionMode) viewModel.clearSelection()
+            },
+            onRequestCreateGroup = {
+                showCreateGroupDialog = true
+            },
+            onDismiss = { pendingGroupAssignIds = null },
+        )
+    }
+
+    if (showCreateGroupDialog) {
+        CreateOrEditGroupDialog(
+            onConfirm = { name, colorKey, iconKey ->
+                showCreateGroupDialog = false
+                val targetIds = pendingGroupAssignIds
+                pendingGroupAssignIds = null
+                viewModel.createGroup(name, colorKey, iconKey) { created ->
+                    if (!targetIds.isNullOrEmpty()) {
+                        viewModel.assignGroupToRecordings(targetIds, created.id)
+                        if (isSelectionMode) viewModel.clearSelection()
+                    }
+                }
+            },
+            onDismiss = { showCreateGroupDialog = false },
+        )
+    }
+
+    editingGroup?.let { target ->
+        CreateOrEditGroupDialog(
+            initialGroup = target,
+            onConfirm = { name, colorKey, iconKey ->
+                editingGroup = null
+                viewModel.updateGroup(target.copy(name = name, colorKey = colorKey, iconKey = iconKey))
+            },
+            onDelete = {
+                editingGroup = null
+                viewModel.deleteGroup(target.id)
+            },
+            onDismiss = { editingGroup = null },
         )
     }
 
@@ -597,9 +723,167 @@ fun LibraryScreen(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
+private fun GroupFilterBar(
+    groups: List<RecordingGroupEntity>,
+    groupCounts: Map<String, Int>,
+    totalCount: Int,
+    selectedFilter: GroupFilter,
+    onSelectFilter: (GroupFilter) -> Unit,
+    onAddGroup: () -> Unit,
+    onLongPressGroup: (RecordingGroupEntity) -> Unit,
+) {
+    val isDark = MaterialTheme.colorScheme.surface.red < 0.3f && MaterialTheme.colorScheme.surface.green < 0.3f
+    val ungroupedCount = groupCounts[LibraryViewModel.UNGROUPED_COUNT_KEY] ?: 0
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        GroupFilterChip(
+            label = "All",
+            count = totalCount,
+            dotColor = null,
+            selected = selectedFilter == GroupFilter.All,
+            onClick = { onSelectFilter(GroupFilter.All) },
+        )
+        if (groups.isNotEmpty() && ungroupedCount > 0) {
+            GroupFilterChip(
+                label = "Ungrouped",
+                count = ungroupedCount,
+                dotColor = MaterialTheme.colorScheme.outline,
+                selected = selectedFilter == GroupFilter.Ungrouped,
+                onClick = { onSelectFilter(GroupFilter.Ungrouped) },
+            )
+        }
+        groups.forEach { group ->
+            val count = groupCounts[group.id] ?: 0
+            GroupFilterChip(
+                label = group.name,
+                count = count,
+                dotColor = groupColorFor(group.colorKey, isDark),
+                selected = selectedFilter == GroupFilter.ByGroup(group.id),
+                onClick = { onSelectFilter(GroupFilter.ByGroup(group.id)) },
+                onLongClick = { onLongPressGroup(group) },
+            )
+        }
+        Surface(
+            onClick = onAddGroup,
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = 0.dp,
+            tonalElevation = 0.dp,
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = "New group",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+                if (groups.isEmpty()) {
+                    Text(
+                        text = "Group",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun GroupFilterChip(
+    label: String,
+    count: Int,
+    dotColor: androidx.compose.ui.graphics.Color?,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+) {
+    Surface(
+        modifier = Modifier
+            .clip(CircleShape)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
+        shape = CircleShape,
+        color = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            },
+        ),
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (dotColor != null) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(dotColor),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                maxLines = 1,
+            )
+            if (count > 0) {
+                Text(
+                    text = count.toString(),
+                    style = VoicePadTabularStyles.monoBadge.copy(fontSize = 10.sp),
+                    color = if (selected) {
+                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun RecordingGroupCard(
     recording: RecordingEntity,
+    assignedGroup: RecordingGroupEntity?,
+    showGroupChip: Boolean,
     bucket: DateBucket,
+    is24Hour: Boolean,
     isFirst: Boolean,
     isLast: Boolean,
     isSelectionMode: Boolean,
@@ -607,6 +891,7 @@ private fun RecordingGroupCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onRename: () -> Unit,
+    onMoveToGroup: () -> Unit,
     onSelect: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
@@ -641,10 +926,15 @@ private fun RecordingGroupCard(
         label = "card_border",
     )
 
-    val compactTime = remember(recording.createdAtEpochMs, bucket) {
-        formatCompactTimestamp(recording.createdAtEpochMs, bucket)
+    val isFallbackClockTitle = remember(recording.title) {
+        TitleGenerator.isFallbackClockTitle(recording.title)
     }
-    val hasSnippet = recording.status == TranscriptionStatus.COMPLETED &&
+    val compactTime = remember(recording.createdAtEpochMs, bucket, is24Hour) {
+        formatCompactTimestamp(recording.createdAtEpochMs, bucket, is24Hour)
+    }
+    // Never repeat today's clock time under a fallback title that already displays it.
+    val showTimestamp = !isFallbackClockTitle || bucket == DateBucket.EARLIER
+    val hasSnippet = (recording.status == TranscriptionStatus.COMPLETED || recording.status == TranscriptionStatus.TRANSCRIBING) &&
         recording.fullTranscript.isNotBlank()
     val hasFailureDetail = recording.status == TranscriptionStatus.FAILED &&
         !recording.errorMessage.isNullOrBlank()
@@ -710,7 +1000,7 @@ private fun RecordingGroupCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                // Row 1: Title + tabular duration + overflow menu
+                // Row 1: Smart title + tabular duration + overflow menu
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -761,6 +1051,16 @@ private fun RecordingGroupCard(
                                     onClick = {
                                         menuExpanded = false
                                         onRename()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Move to group", style = MaterialTheme.typography.bodyMedium) },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.FolderOpen, null, modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onMoveToGroup()
                                     },
                                 )
                                 DropdownMenuItem(
@@ -831,7 +1131,7 @@ private fun RecordingGroupCard(
                     )
                 }
 
-                // Row 3: Compact metadata footer (no redundant "• Ready" pill)
+                // Row 3: Compact metadata footer (non-redundant timestamp, size, stereo/group/language chips)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -839,15 +1139,17 @@ private fun RecordingGroupCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = compactTime,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                        maxLines = 1,
-                    )
-                    MetadataDot()
+                    if (showTimestamp) {
+                        Text(
+                            text = compactTime,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                            maxLines = 1,
+                        )
+                        MetadataDot()
+                    }
                     Text(
                         text = formatFileSize(recording.fileSizeBytes),
                         style = MaterialTheme.typography.labelSmall.copy(
@@ -856,7 +1158,14 @@ private fun RecordingGroupCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                         maxLines = 1,
                     )
-                    Spacer(modifier = Modifier.width(2.dp))
+                    if (recording.channelCount >= 2) {
+                        Text(
+                            text = "ST",
+                            style = VoicePadTabularStyles.monoBadge.copy(fontSize = 10.sp),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                        )
+                    }
                     Text(
                         text = WhisperLanguages.badgeFor(recording.languageCode),
                         style = VoicePadTabularStyles.monoBadge.copy(fontSize = 10.sp),
@@ -870,6 +1179,9 @@ private fun RecordingGroupCard(
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
                         )
+                    }
+                    if (showGroupChip && assignedGroup != null) {
+                        GroupBadgePill(group = assignedGroup)
                     }
                     if (showStatusBadge) {
                         Spacer(modifier = Modifier.weight(1f))
@@ -889,6 +1201,7 @@ private fun RecordingGroupCard(
 private fun SelectionActionDock(
     selectedCount: Int,
     onRename: () -> Unit,
+    onGroup: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -901,46 +1214,52 @@ private fun SelectionActionDock(
         tonalElevation = 0.dp,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             TextButton(
                 onClick = onRename,
                 enabled = canRename,
                 shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Edit,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
+                Icon(Icons.Rounded.Edit, null, modifier = Modifier.size(17.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 Text(text = "Rename", maxLines = 1)
+            }
+            TextButton(
+                onClick = onGroup,
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+            ) {
+                Icon(Icons.Rounded.FolderOpen, null, modifier = Modifier.size(17.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(text = "Group", maxLines = 1)
             }
             TextButton(
                 onClick = onShare,
                 shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Share,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
+                Icon(Icons.Rounded.Share, null, modifier = Modifier.size(17.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 Text(text = "Share", maxLines = 1)
             }
             TextButton(
                 onClick = onDelete,
                 shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.DeleteOutline,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(17.dp),
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = "Delete",
                     color = MaterialTheme.colorScheme.error,
@@ -1210,8 +1529,9 @@ private fun MetadataDot() {
 @Composable
 private fun LibraryEmptyState(
     isSearchResult: Boolean,
+    isGroupEmpty: Boolean,
     query: String,
-    onClearSearch: () -> Unit,
+    onClearAction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -1229,10 +1549,10 @@ private fun LibraryEmptyState(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = if (isSearchResult) {
-                        Icons.Rounded.SearchOff
-                    } else {
-                        Icons.Rounded.GraphicEq
+                    imageVector = when {
+                        isSearchResult -> Icons.Rounded.SearchOff
+                        isGroupEmpty -> Icons.Rounded.FolderOpen
+                        else -> Icons.Rounded.GraphicEq
                     },
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1242,26 +1562,30 @@ private fun LibraryEmptyState(
         }
         Spacer(modifier = Modifier.height(20.dp))
         Text(
-            text = if (isSearchResult) "No matching notes" else "Your library is quiet",
+            text = when {
+                isSearchResult -> "No matching notes"
+                isGroupEmpty -> "Nothing in this group yet"
+                else -> "Your library is quiet"
+            },
             style = MaterialTheme.typography.headlineSmall,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.Center,
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
-            text = if (isSearchResult) {
-                "Nothing matched \"$query\" in your titles or transcripts."
-            } else {
-                "Tap Record to start capturing immediately. Transcription runs privately on this device."
+            text = when {
+                isSearchResult -> "Nothing matched \"$query\" in your titles or transcripts."
+                isGroupEmpty -> "Tap Record to save directly here, or move existing recordings into this group."
+                else -> "Tap Record to start capturing immediately. Transcription runs privately on this device."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        if (isSearchResult) {
+        if (isSearchResult || isGroupEmpty) {
             Spacer(modifier = Modifier.height(20.dp))
             Surface(
-                onClick = onClearSearch,
+                onClick = onClearAction,
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -1269,7 +1593,7 @@ private fun LibraryEmptyState(
                 tonalElevation = 0.dp,
             ) {
                 Text(
-                    text = "Clear search",
+                    text = if (isSearchResult) "Clear search" else "Show all",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
@@ -1279,9 +1603,11 @@ private fun LibraryEmptyState(
     }
 }
 
-private fun formatCompactTimestamp(epochMs: Long, bucket: DateBucket): String = when (bucket) {
-    DateBucket.TODAY, DateBucket.YESTERDAY ->
-        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(epochMs))
+private fun formatCompactTimestamp(epochMs: Long, bucket: DateBucket, is24Hour: Boolean): String = when (bucket) {
+    DateBucket.TODAY, DateBucket.YESTERDAY -> {
+        val pattern = if (is24Hour) "HH:mm" else "h:mm a"
+        SimpleDateFormat(pattern, Locale.getDefault()).format(Date(epochMs))
+    }
     DateBucket.EARLIER ->
         SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(epochMs))
 }

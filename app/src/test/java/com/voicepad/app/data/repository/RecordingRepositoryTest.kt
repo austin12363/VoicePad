@@ -197,6 +197,61 @@ class RecordingRepositoryTest {
         assertNull(repository.getById("rec-missing-file"))
     }
 
+    @Test
+    fun deleteGroup_unassignsRecordingsWithoutDeletingThem() = runTest {
+        val dao = FakeRecordingDao()
+        val groupDao = FakeRecordingGroupDao()
+        val repository = RecordingRepository(dao, groupDao)
+
+        val group = repository.createGroup("Work", "terracotta", "work")!!
+        repository.upsert(sampleRecording(id = "rec-1"))
+        repository.assignGroup(listOf("rec-1"), group.id)
+        assertEquals(group.id, repository.getById("rec-1")?.groupId)
+
+        repository.deleteGroup(group.id)
+        val remaining = repository.getById("rec-1")
+        assertTrue(remaining != null)
+        assertNull(remaining?.groupId)
+        assertTrue(repository.observeGroups().first().isEmpty())
+    }
+
+    @Test
+    fun applyAutoTitle_neverOverwritesManuallyRenamedTitle() = runTest {
+        val dao = FakeRecordingDao()
+        val repository = RecordingRepository(dao)
+        repository.upsert(sampleRecording(id = "rec-1", title = "Recording · 14:00"))
+
+        repository.applyAutoTitleIfNotUserEdited("rec-1", "Sprint review")
+        assertEquals("Sprint review", repository.getById("rec-1")?.title)
+
+        repository.renameRecording("rec-1", "My Custom Name")
+        repository.applyAutoTitleIfNotUserEdited("rec-1", "Should not overwrite")
+        assertEquals("My Custom Name", repository.getById("rec-1")?.title)
+        assertTrue(repository.getById("rec-1")?.isTitleUserEdited == true)
+    }
+
+    @Test
+    fun renameSpeaker_updatesMatchingSegmentsAndRebuildsTranscript() = runTest {
+        val dao = FakeRecordingDao()
+        val repository = RecordingRepository(dao)
+        repository.upsert(sampleRecording(id = "rec-1", status = TranscriptionStatus.COMPLETED))
+        repository.saveTranscriptionResult(
+            id = "rec-1",
+            segments = listOf(
+                TranscriptSegment(0L, 1_000L, "Hello", speakerLabel = "Speaker 1"),
+                TranscriptSegment(1_000L, 2_000L, "Hi there", speakerLabel = "Speaker 2"),
+            ),
+            languageCode = "en",
+            task = "transcribe",
+        )
+
+        repository.renameSpeaker("rec-1", "Speaker 1", "Alex")
+        val updated = repository.getById("rec-1")!!
+        assertEquals("Alex", decodeSegments(updated.segmentsJson)[0].speakerLabel)
+        assertEquals("Speaker 2", decodeSegments(updated.segmentsJson)[1].speakerLabel)
+        assertTrue(updated.fullTranscript.contains("Alex:"))
+    }
+
     private fun sampleRecording(
         id: String,
         title: String = "Voice Note",
@@ -233,6 +288,23 @@ class RecordingRepositoryTest {
         waveformPeaksJson = waveformPeaksJson,
     )
 
+    private class FakeRecordingGroupDao : com.voicepad.app.data.db.RecordingGroupDao {
+        private val groups = MutableStateFlow<Map<String, com.voicepad.app.data.db.RecordingGroupEntity>>(emptyMap())
+
+        override fun observeAll(): Flow<List<com.voicepad.app.data.db.RecordingGroupEntity>> =
+            groups.map { it.values.sortedBy { g -> g.sortOrder } }
+
+        override suspend fun getById(id: String) = groups.value[id]
+
+        override suspend fun upsert(group: com.voicepad.app.data.db.RecordingGroupEntity) {
+            groups.value = groups.value + (group.id to group)
+        }
+
+        override suspend fun deleteById(id: String) {
+            groups.value = groups.value - id
+        }
+    }
+
     private class FakeRecordingDao : RecordingDao {
         private val state = MutableStateFlow<Map<String, RecordingEntity>>(emptyMap())
         var lastSearchQuery: String? = null
@@ -263,7 +335,28 @@ class RecordingRepositoryTest {
 
         override suspend fun updateTitle(id: String, title: String) {
             val current = state.value[id] ?: return
-            state.value = state.value + (id to current.copy(title = title))
+            state.value = state.value + (id to current.copy(title = title, isTitleUserEdited = true))
+        }
+
+        override suspend fun updateAutoTitle(id: String, title: String) {
+            val current = state.value[id] ?: return
+            if (!current.isTitleUserEdited) {
+                state.value = state.value + (id to current.copy(title = title))
+            }
+        }
+
+        override suspend fun updateGroupForIds(ids: List<String>, groupId: String?) {
+            state.value = state.value.toMutableMap().apply {
+                ids.forEach { id ->
+                    this[id]?.let { put(id, it.copy(groupId = groupId)) }
+                }
+            }
+        }
+
+        override suspend fun clearGroupReferences(groupId: String) {
+            state.value = state.value.mapValues { (_, entity) ->
+                if (entity.groupId == groupId) entity.copy(groupId = null) else entity
+            }
         }
 
         override suspend fun updateTranscriptionProgress(
@@ -280,6 +373,29 @@ class RecordingRepositoryTest {
                     progressChunk = progressChunk,
                     totalChunks = totalChunks,
                     errorMessage = errorMessage,
+                )
+                )
+        }
+
+        override suspend fun updatePartialTranscript(
+            id: String,
+            fullTranscript: String,
+            segmentsJson: String,
+            languageCode: String,
+            progressChunk: Int,
+            totalChunks: Int,
+            status: TranscriptionStatus,
+        ) {
+            val current = state.value[id] ?: return
+            state.value = state.value + (
+                id to current.copy(
+                    fullTranscript = fullTranscript,
+                    segmentsJson = segmentsJson,
+                    languageCode = languageCode,
+                    progressChunk = progressChunk,
+                    totalChunks = totalChunks,
+                    status = status,
+                    errorMessage = null,
                 )
                 )
         }
