@@ -3,6 +3,7 @@ package com.voicepad.app.ui.components
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -20,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.voicepad.app.ui.theme.LocalReducedMotion
 
 /**
  * Horizontal pill step indicator with expressive spring width expansion for the active step.
@@ -32,6 +34,7 @@ fun ExpressiveStepIndicator(
 ) {
     if (totalSteps <= 0) return
     val clampedStep = currentStep.coerceIn(0, totalSteps - 1)
+    val reducedMotion = LocalReducedMotion.current
 
     Row(
         modifier = modifier.semantics {
@@ -46,10 +49,14 @@ fun ExpressiveStepIndicator(
 
             val weight by animateFloatAsState(
                 targetValue = if (isActive) 2.2f else 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.72f,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
+                animationSpec = if (reducedMotion) {
+                    snap()
+                } else {
+                    spring(
+                        dampingRatio = 0.72f,
+                        stiffness = Spring.StiffnessMediumLow,
+                    )
+                },
                 label = "step_weight_$index",
             )
 
@@ -59,7 +66,7 @@ fun ExpressiveStepIndicator(
                     isCompleted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
                     else -> MaterialTheme.colorScheme.surfaceContainerHighest
                 },
-                animationSpec = tween(durationMillis = 200),
+                animationSpec = if (reducedMotion) snap() else tween(durationMillis = 200),
                 label = "step_color_$index",
             )
 

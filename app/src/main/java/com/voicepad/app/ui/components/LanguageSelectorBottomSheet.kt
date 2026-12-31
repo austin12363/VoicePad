@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -21,6 +22,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
@@ -28,16 +30,14 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -49,6 +49,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.voicepad.app.model.WhisperLanguage
@@ -67,6 +69,7 @@ fun LanguageSelectorBottomSheet(
     showTaskToggle: Boolean = true,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptics = rememberVoicePadHaptics()
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var currentTask by remember(selectedTask) {
         mutableStateOf(if (selectedTask == TASK_TRANSLATE) TASK_TRANSLATE else TASK_TRANSCRIBE)
@@ -87,7 +90,7 @@ fun LanguageSelectorBottomSheet(
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = 0.dp,
         dragHandle = {
-            BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant)
+            BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
         },
     ) {
         Column(
@@ -109,7 +112,10 @@ fun LanguageSelectorBottomSheet(
                 )
                 if (hasPendingTaskChange) {
                     TextButton(
-                        onClick = { onSelect(selectedLanguageCode, currentTask) },
+                        onClick = {
+                            haptics.primaryAction()
+                            onSelect(selectedLanguageCode, currentTask)
+                        },
                     ) {
                         Text(text = "Apply")
                     }
@@ -127,19 +133,22 @@ fun LanguageSelectorBottomSheet(
                         val selected = currentTask == taskValue
                         SegmentedButton(
                             selected = selected,
-                            onClick = { currentTask = taskValue },
+                            onClick = {
+                                haptics.tap()
+                                currentTask = taskValue
+                            },
                             shape = SegmentedButtonDefaults.itemShape(
                                 index = index,
                                 count = TASK_OPTIONS.size,
                             ),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            border = BorderStroke(0.dp, Color.Transparent),
                             colors = SegmentedButtonDefaults.colors(
                                 activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                 activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                activeBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                                inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                activeBorderColor = Color.Transparent,
+                                inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                inactiveBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                inactiveBorderColor = Color.Transparent,
                             ),
                             icon = {},
                             label = {
@@ -150,6 +159,7 @@ fun LanguageSelectorBottomSheet(
                                     style = MaterialTheme.typography.labelLarge,
                                 )
                             },
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         )
                     }
                 }
@@ -157,7 +167,7 @@ fun LanguageSelectorBottomSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Pinned quick-select language pills.
+            // Pinned quick-select language pills
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -174,29 +184,26 @@ fun LanguageSelectorBottomSheet(
                     }
                     FilterChip(
                         selected = isSelected,
-                        onClick = { onSelect(language.code, currentTask) },
+                        onClick = {
+                            haptics.tap()
+                            onSelect(language.code, currentTask)
+                        },
                         shape = CircleShape,
+                        border = null,
                         label = {
                             Text(
                                 text = chipLabel,
                                 maxLines = 1,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelLarge,
                             )
                         },
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = isSelected,
-                            borderColor = MaterialTheme.colorScheme.outlineVariant,
-                            selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                            borderWidth = 1.dp,
-                            selectedBorderWidth = 1.dp,
-                        ),
                         colors = FilterChipDefaults.filterChipColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                             selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     )
                 }
             }
@@ -209,34 +216,59 @@ fun LanguageSelectorBottomSheet(
                 modifier = Modifier.padding(horizontal = 24.dp),
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
+            // Borderless tonal search pill
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-                singleLine = true,
+                    .padding(horizontal = 24.dp)
+                    .height(48.dp),
                 shape = CircleShape,
-                placeholder = {
-                    Text(
-                        text = "Search 99+ languages",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-                leadingIcon = {
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shadowElevation = 0.dp,
+                tonalElevation = 0.dp,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp),
                     )
-                },
-                trailingIcon = if (searchQuery.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { searchQuery = "" }) {
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = "Search 99+ languages",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { searchQuery = "" },
+                            modifier = Modifier.size(48.dp),
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = "Clear search",
@@ -245,20 +277,10 @@ fun LanguageSelectorBottomSheet(
                             )
                         }
                     }
-                } else {
-                    null
-                },
-                textStyle = MaterialTheme.typography.bodyMedium,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                ),
-            )
+                }
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
-            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
 
             if (filteredLanguages.isEmpty()) {
                 Box(
@@ -284,19 +306,15 @@ fun LanguageSelectorBottomSheet(
                     itemsIndexed(
                         items = filteredLanguages,
                         key = { _, item -> item.code.ifEmpty { "auto" } },
-                    ) { index, language ->
+                    ) { _, language ->
                         LanguageRow(
                             language = language,
                             isSelected = language.code.lowercase() == normalizedSelectedCode,
-                            onClick = { onSelect(language.code, currentTask) },
+                            onClick = {
+                                haptics.tap()
+                                onSelect(language.code, currentTask)
+                            },
                         )
-                        if (index < filteredLanguages.lastIndex) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 24.dp),
-                                thickness = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant,
-                            )
-                        }
                     }
                 }
             }
@@ -313,8 +331,9 @@ private fun LanguageRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 14.dp),
+            .padding(horizontal = 24.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {

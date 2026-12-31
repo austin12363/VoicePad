@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -37,10 +38,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.voicepad.app.ui.theme.LocalReducedMotion
 
 /**
  * Bold Material 3 Expressive morphing shutter button (no outer wireframe halo).
- * Smoothly morphs between a full pill/circle and a rounded squircle while recording.
+ * Smoothly morphs between a full pill/circle and a rounded squircle while recording,
+ * honoring system reduced-motion settings and delivering tactile haptic feedback.
  */
 @Composable
 fun MorphingRecordButton(
@@ -48,23 +51,33 @@ fun MorphingRecordButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    size: Dp = 64.dp,
-    widthWhenActive: Dp = 84.dp,
+    size: Dp = 68.dp,
+    widthWhenActive: Dp = 92.dp,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
+    val reducedMotion = LocalReducedMotion.current
+    val haptics = rememberVoicePadHaptics()
 
     val buttonWidth by animateDpAsState(
         targetValue = if (isRecording) widthWhenActive else size,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = if (reducedMotion) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow)
+        },
         label = "record_button_width",
     )
     val cornerRadius by animateDpAsState(
-        targetValue = if (isRecording) 20.dp else size / 2,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow),
+        targetValue = if (isRecording) 22.dp else size / 2,
+        animationSpec = if (reducedMotion) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMediumLow)
+        },
         label = "record_button_corner",
     )
-    val pressScale = if (isPressed && enabled) 0.94f else 1.0f
+    val pressScale = if (isPressed && enabled && !reducedMotion) 0.94f else 1.0f
 
     val containerColor by animateColorAsState(
         targetValue = when {
@@ -72,7 +85,7 @@ fun MorphingRecordButton(
             isRecording -> MaterialTheme.colorScheme.primary
             else -> MaterialTheme.colorScheme.error
         },
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = if (reducedMotion) snap() else tween(durationMillis = 180),
         label = "record_button_fill",
     )
     val glyphColor by animateColorAsState(
@@ -81,7 +94,7 @@ fun MorphingRecordButton(
             isRecording -> MaterialTheme.colorScheme.onPrimary
             else -> MaterialTheme.colorScheme.onError
         },
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = if (reducedMotion) snap() else tween(durationMillis = 180),
         label = "record_button_glyph_color",
     )
 
@@ -104,20 +117,27 @@ fun MorphingRecordButton(
                 role = Role.Button,
                 interactionSource = interactionSource,
                 indication = ripple(color = glyphColor),
-                onClick = onClick,
+                onClick = {
+                    haptics.primaryAction()
+                    onClick()
+                },
             ),
         contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(
             targetState = isRecording,
             transitionSpec = {
-                (fadeIn(tween(140)) + scaleIn(initialScale = 0.78f, animationSpec = spring(dampingRatio = 0.72f)))
-                    .togetherWith(fadeOut(tween(100)) + scaleOut(targetScale = 0.78f))
+                if (reducedMotion) {
+                    fadeIn(snap()).togetherWith(fadeOut(snap()))
+                } else {
+                    (fadeIn(tween(140)) + scaleIn(initialScale = 0.78f, animationSpec = spring(dampingRatio = 0.72f)))
+                        .togetherWith(fadeOut(tween(100)) + scaleOut(targetScale = 0.78f))
+                }
             },
             label = "record_button_glyph",
         ) { recording ->
             if (recording) {
-                val barHeight = (size * 0.34f).coerceIn(16.dp, 24.dp)
+                val barHeight = (size * 0.34f).coerceIn(16.dp, 26.dp)
                 val barWidth = (barHeight * 0.28f).coerceIn(4.5.dp, 6.5.dp)
                 val barGap = (barWidth * 0.95f).coerceIn(4.dp, 6.dp)
                 Row(
@@ -142,7 +162,7 @@ fun MorphingRecordButton(
             } else {
                 Box(
                     modifier = Modifier
-                        .size((size * 0.34f).coerceIn(14.dp, 22.dp))
+                        .size((size * 0.34f).coerceIn(14.dp, 24.dp))
                         .clip(CircleShape)
                         .background(glyphColor),
                 )

@@ -17,7 +17,7 @@ val rawVersionName = (findProperty("voicepadVersionName") as? String)
     ?.trim()
     ?.removePrefix("v")
     ?.takeIf { it.isNotEmpty() }
-    ?: "1.3.0"
+    ?: "1.4.0"
 
 fun parseVersionCode(versionName: String): Int {
     val core = versionName.substringBefore("-").substringBefore("+")
@@ -56,7 +56,7 @@ android {
     defaultConfig {
         applicationId = "com.voicepad.app"
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 36
         versionCode = parseVersionCode(rawVersionName)
         versionName = rawVersionName
 

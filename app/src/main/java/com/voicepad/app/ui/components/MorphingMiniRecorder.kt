@@ -11,12 +11,12 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -73,12 +74,12 @@ import androidx.compose.ui.unit.sp
 import com.voicepad.app.audio.RecorderPhase
 import com.voicepad.app.audio.RecordingSessionState
 import com.voicepad.app.model.WhisperLanguages
-import com.voicepad.app.ui.theme.VoicePadTabularStyles
+import com.voicepad.app.ui.theme.LocalReducedMotion
 import com.voicepad.app.util.formatTimerTenths
 
 /**
- * Single continuous Material 3 Expressive surface that starts recording on tap,
- * morphs fluidly upward/outward from the Record pill into a sleek floating mini window,
+ * Single continuous borderless Material 3 Expressive surface that starts recording on tap,
+ * morphs fluidly upward/outward from the Record pill into a floating mini window,
  * and container-transforms into full-screen `RecorderScreen` via `SharedTransitionScope`.
  */
 @Composable
@@ -99,32 +100,30 @@ fun MorphingMiniRecorder(
 ) {
     val isActive = session.phase != RecorderPhase.IDLE || isSaving
     var showDiscardConfirm by remember { mutableStateOf(false) }
+    val reducedMotion = LocalReducedMotion.current
+    val haptics = rememberVoicePadHaptics()
 
     val sizeSpring = spring<IntSize>(dampingRatio = 0.80f, stiffness = 360f)
     val boundsSpring = spring<androidx.compose.ui.geometry.Rect>(dampingRatio = 0.84f, stiffness = 380f)
 
     val containerColor by animateColorAsState(
         targetValue = if (isActive) {
-            MaterialTheme.colorScheme.surfaceContainerHigh
+            MaterialTheme.colorScheme.surfaceContainerHighest
         } else {
             MaterialTheme.colorScheme.primary
         },
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        animationSpec = if (reducedMotion) snap() else tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "mini_recorder_container",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isActive) {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)
-        } else {
-            Color.Transparent
-        },
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
-        label = "mini_recorder_border",
     )
     val cornerRadius by animateDpAsState(
         targetValue = if (isActive) 28.dp else 32.dp,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f),
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.82f, stiffness = 380f),
         label = "mini_recorder_corner",
+    )
+    val shadowElevation by animateDpAsState(
+        targetValue = if (isActive) 4.dp else 3.dp,
+        animationSpec = if (reducedMotion) snap() else tween(durationMillis = 200),
+        label = "mini_recorder_elevation",
     )
 
     val sharedSurfaceModifier = if (isActive && sharedTransitionScope != null && animatedVisibilityScope != null) {
@@ -148,32 +147,41 @@ fun MorphingMiniRecorder(
         Surface(
             modifier = sharedSurfaceModifier
                 .then(if (isActive) Modifier.fillMaxWidth().widthIn(max = 420.dp) else Modifier)
-                .animateContentSize(
-                    animationSpec = sizeSpring,
-                    alignment = Alignment.BottomCenter,
+                .then(
+                    if (reducedMotion) Modifier else Modifier.animateContentSize(
+                        animationSpec = sizeSpring,
+                        alignment = Alignment.BottomCenter,
+                    ),
                 ),
             shape = RoundedCornerShape(cornerRadius),
             color = containerColor,
-            border = BorderStroke(1.dp, borderColor),
-            shadowElevation = 0.dp,
+            shadowElevation = shadowElevation,
             tonalElevation = 0.dp,
         ) {
             AnimatedContent(
                 targetState = isActive,
                 transitionSpec = {
-                    fadeIn(tween(durationMillis = 190, delayMillis = 60)) togetherWith
-                        fadeOut(tween(durationMillis = 120))
+                    if (reducedMotion) {
+                        fadeIn(snap()).togetherWith(fadeOut(snap()))
+                    } else {
+                        fadeIn(tween(durationMillis = 190, delayMillis = 60)) togetherWith
+                            fadeOut(tween(durationMillis = 120))
+                    }
                 },
                 label = "morphing_mini_recorder_content",
             ) { expanded ->
                 if (!expanded) {
                     Surface(
-                        onClick = onStartRecording,
+                        onClick = {
+                            haptics.primaryAction()
+                            onStartRecording()
+                        },
                         color = Color.Transparent,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                         shape = RoundedCornerShape(cornerRadius),
                         shadowElevation = 0.dp,
                         tonalElevation = 0.dp,
+                        modifier = Modifier.defaultMinSize(minHeight = 56.dp),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp),
@@ -187,9 +195,7 @@ fun MorphingMiniRecorder(
                             )
                             Text(
                                 text = "Record",
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    letterSpacing = 0.2.sp,
-                                ),
+                                style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 0.2.sp),
                                 maxLines = 1,
                             )
                         }
@@ -199,16 +205,26 @@ fun MorphingMiniRecorder(
                         session = session,
                         selectedLanguageCode = selectedLanguageCode,
                         isSaving = isSaving,
-                        onTogglePauseResume = onTogglePauseResume,
-                        onSave = onSave,
+                        onTogglePauseResume = {
+                            haptics.primaryAction()
+                            onTogglePauseResume()
+                        },
+                        onSave = {
+                            haptics.primaryAction()
+                            onSave()
+                        },
                         onRequestDiscard = {
+                            haptics.reject()
                             if (session.elapsedMs >= DISCARD_CONFIRM_THRESHOLD_MS) {
                                 showDiscardConfirm = true
                             } else {
                                 onDiscard()
                             }
                         },
-                        onExpand = onExpand,
+                        onExpand = {
+                            haptics.tap()
+                            onExpand()
+                        },
                         onSelectQuickLanguage = onSelectQuickLanguage,
                         onOpenLanguageSheet = onOpenLanguageSheet,
                         sharedTransitionScope = sharedTransitionScope,
@@ -242,6 +258,7 @@ fun MorphingMiniRecorder(
             confirmButton = {
                 TextButton(
                     onClick = {
+                        haptics.reject()
                         showDiscardConfirm = false
                         onDiscard()
                     },
@@ -279,8 +296,10 @@ private fun ExpandedMiniRecorderContent(
     val isRecording = session.phase == RecorderPhase.RECORDING
     val normalizedLang = WhisperLanguages.normalizeCode(selectedLanguageCode)
     var languageMenuExpanded by remember { mutableStateOf(false) }
+    val reducedMotion = LocalReducedMotion.current
+    val haptics = rememberVoicePadHaptics()
 
-    val dotAlpha = if (isRecording) {
+    val dotAlpha = if (isRecording && !reducedMotion) {
         val transition = rememberInfiniteTransition(label = "mini_rec_dot")
         val alpha by transition.animateFloat(
             initialValue = 1f,
@@ -314,10 +333,10 @@ private fun ExpandedMiniRecorderContent(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+            .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // Top bar: dot + timer + codec/ch badge + compact language popover button + expand button
+        // Top row: dot + timer + Stereo pill + 48dp language popover + 48dp expand button
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -338,72 +357,69 @@ private fun ExpandedMiniRecorderContent(
             )
             Text(
                 text = formatTimerTenths(session.elapsedMs),
-                style = MaterialTheme.typography.titleMedium.copy(
-                    fontFeatureSettings = "tnum",
-                ),
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 modifier = sharedElementModifier(SHARED_RECORDER_TIMER),
             )
             if (session.channelCount >= 2) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp,
-                ) {
-                    Text(
-                        text = "ST",
-                        style = VoicePadTabularStyles.monoBadge.copy(fontSize = 10.sp),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
-                }
+                ExpressiveTonalPill(
+                    text = "Stereo",
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
             }
             Spacer(modifier = Modifier.weight(1f))
 
-            // Quick language pill popover (no horizontal chip row cluttering the popup)
             Box {
-                Surface(
-                    onClick = { languageMenuExpanded = true },
-                    enabled = !isSaving,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp,
+                Box(
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(CircleShape),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Row(
-                        modifier = Modifier.padding(start = 9.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    Surface(
+                        onClick = {
+                            haptics.tap()
+                            languageMenuExpanded = true
+                        },
+                        enabled = !isSaving,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shadowElevation = 0.dp,
+                        tonalElevation = 0.dp,
                     ) {
-                        Text(
-                            text = WhisperLanguages.badgeFor(selectedLanguageCode),
-                            style = VoicePadTabularStyles.monoBadge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Change language",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(14.dp),
-                        )
+                        Row(
+                            modifier = Modifier.padding(start = 11.dp, end = 7.dp, top = 7.dp, bottom = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = WhisperLanguages.badgeFor(selectedLanguageCode),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                            )
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Change language",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 }
                 DropdownMenu(
                     expanded = languageMenuExpanded,
                     onDismissRequest = { languageMenuExpanded = false },
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(22.dp),
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     tonalElevation = 0.dp,
-                    shadowElevation = 0.dp,
+                    shadowElevation = 4.dp,
                 ) {
                     FlowRow(
                         modifier = Modifier
-                            .widthIn(min = 216.dp, max = 260.dp)
+                            .widthIn(min = 216.dp, max = 264.dp)
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -413,15 +429,16 @@ private fun ExpandedMiniRecorderContent(
                             FilterChip(
                                 selected = isSelected,
                                 onClick = {
+                                    haptics.tap()
                                     onSelectQuickLanguage(code)
                                     languageMenuExpanded = false
                                 },
                                 shape = CircleShape,
-                                modifier = Modifier.height(32.dp),
+                                border = null,
                                 label = {
                                     Text(
                                         text = label,
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelMedium,
                                         maxLines = 1,
                                     )
                                 },
@@ -450,13 +467,13 @@ private fun ExpandedMiniRecorderContent(
             IconButton(
                 onClick = onExpand,
                 enabled = !isSaving,
-                modifier = Modifier.size(34.dp),
+                modifier = Modifier.size(48.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.OpenInFull,
                     contentDescription = "Expand recorder",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -468,23 +485,23 @@ private fun ExpandedMiniRecorderContent(
             modifier = sharedElementModifier(SHARED_RECORDER_WAVEFORM)
                 .fillMaxWidth()
                 .height(44.dp)
-                .padding(end = 6.dp),
+                .padding(end = 10.dp),
         )
 
-        // Bottom transport dock: Discard · Pause/Resume · Done
+        // Bottom transport row with 48dp minimum touch targets
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = 6.dp),
+                .padding(end = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Surface(
                 onClick = onRequestDiscard,
                 enabled = !isSaving,
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(48.dp),
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shadowElevation = 0.dp,
                 tonalElevation = 0.dp,
             ) {
@@ -493,7 +510,7 @@ private fun ExpandedMiniRecorderContent(
                         imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = "Discard recording",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(22.dp),
                     )
                 }
             }
@@ -501,7 +518,7 @@ private fun ExpandedMiniRecorderContent(
             Surface(
                 onClick = onTogglePauseResume,
                 enabled = !isSaving,
-                modifier = Modifier.height(44.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -509,14 +526,14 @@ private fun ExpandedMiniRecorderContent(
                 tonalElevation = 0.dp,
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 20.dp),
+                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
                         imageVector = if (isRecording) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = null,
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                     Text(
                         text = if (isRecording) "Pause" else "Resume",
@@ -530,7 +547,7 @@ private fun ExpandedMiniRecorderContent(
                 onClick = onSave,
                 enabled = !isSaving,
                 shape = CircleShape,
-                modifier = Modifier.height(44.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 elevation = ButtonDefaults.buttonElevation(
                     defaultElevation = 0.dp,
                     pressedElevation = 0.dp,

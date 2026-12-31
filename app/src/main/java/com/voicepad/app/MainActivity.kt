@@ -1,5 +1,6 @@
 package com.voicepad.app
 
+import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -23,15 +24,24 @@ import com.voicepad.app.data.prefs.ThemeMode
 import com.voicepad.app.ui.navigation.Routes
 import com.voicepad.app.ui.navigation.VoicePadNavHost
 import com.voicepad.app.ui.theme.VoicePadTheme
+import com.voicepad.app.util.VoicePadNotifications
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
 
     @Volatile
     private var isInitialPrefsReady = false
 
+    private val pendingNotificationDestination =
+        MutableStateFlow<VoicePadNotifications.NotificationDestination?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
+
+        if (savedInstanceState == null) {
+            pendingNotificationDestination.value = VoicePadNotifications.parseDestination(intent)
+        }
 
         splashScreen.setKeepOnScreenCondition { !isInitialPrefsReady }
         splashScreen.setOnExitAnimationListener { splashViewProvider ->
@@ -56,6 +66,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val prefs by appContainer.userPreferencesRepository.preferencesFlow
                 .collectAsStateWithLifecycle(initialValue = null)
+            val pendingDestination by pendingNotificationDestination.collectAsStateWithLifecycle()
 
             val loadedPrefs = prefs
             if (loadedPrefs != null && !isInitialPrefsReady) {
@@ -125,9 +136,21 @@ class MainActivity : ComponentActivity() {
                     VoicePadNavHost(
                         appContainer = appContainer,
                         startDestination = startDestination,
+                        pendingDestination = pendingDestination,
+                        onConsumePendingDestination = {
+                            pendingNotificationDestination.value = null
+                        },
                     )
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        VoicePadNotifications.parseDestination(intent)?.let { destination ->
+            pendingNotificationDestination.value = destination
         }
     }
 }

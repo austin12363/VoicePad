@@ -3,7 +3,6 @@ package com.voicepad.app.audio
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -27,8 +26,8 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.voicepad.app.R
+import com.voicepad.app.util.VoicePadNotifications
 import com.voicepad.app.util.formatDuration
-import com.voicepad.app.util.formatFileSize
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -79,7 +78,6 @@ class AudioRecorderService : LifecycleService() {
 
     private var accumulatedElapsedMs: Long = 0L
     private var segmentStartRealtimeMs: Long = 0L
-    private var lastNotifiedSecond: Long = -1L
 
     private val liveBars = ArrayDeque<Float>(MAX_LIVE_BARS)
     private val peakHistory = mutableListOf<Float>()
@@ -99,7 +97,7 @@ class AudioRecorderService : LifecycleService() {
 
     override fun onCreate() {
         super.onCreate()
-        ensureNotificationChannel()
+        VoicePadNotifications.ensureLiveChannels(this)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -155,7 +153,7 @@ class AudioRecorderService : LifecycleService() {
             ServiceCompat.startForeground(
                 this,
                 NOTIFICATION_ID,
-                buildNotification(elapsedMs = 0L, estimatedBytes = 0L, isPaused = false),
+                buildNotification(elapsedMs = 0L, isPaused = false),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
             )
         } catch (t: Throwable) {
@@ -196,7 +194,6 @@ class AudioRecorderService : LifecycleService() {
         latestMaxAmplitude = 0
         accumulatedElapsedMs = 0L
         segmentStartRealtimeMs = SystemClock.elapsedRealtime()
-        lastNotifiedSecond = 0L
         liveBars.clear()
         peakHistory.clear()
 
@@ -401,7 +398,7 @@ class AudioRecorderService : LifecycleService() {
                 currentAmplitude = 0f,
             )
         }
-        updateNotification(elapsedMs = accumulatedElapsedMs, estimatedBytes = estimatedBytes, isPaused = true)
+        updateNotification(elapsedMs = accumulatedElapsedMs, isPaused = true)
     }
 
     private fun resumeRecording() {
@@ -417,14 +414,13 @@ class AudioRecorderService : LifecycleService() {
         segmentStartRealtimeMs = SystemClock.elapsedRealtime()
         phase = RecorderPhase.RECORDING
 
-        val estimatedBytes = estimateFileSizeBytes(accumulatedElapsedMs)
         controller.updateState {
             it.copy(
                 phase = RecorderPhase.RECORDING,
                 errorMessage = null,
             )
         }
-        updateNotification(elapsedMs = accumulatedElapsedMs, estimatedBytes = estimatedBytes, isPaused = false)
+        updateNotification(elapsedMs = accumulatedElapsedMs, isPaused = false)
         startTicker()
     }
 
@@ -590,12 +586,6 @@ class AudioRecorderService : LifecycleService() {
                     )
                 }
 
-                val currentSecond = elapsedMs / 1_000L
-                if (currentSecond != lastNotifiedSecond) {
-                    lastNotifiedSecond = currentSecond
-                    updateNotification(elapsedMs = elapsedMs, estimatedBytes = estimatedBytes, isPaused = false)
-                }
-
                 delay(TICK_INTERVAL_MS)
             }
         }
@@ -667,83 +657,85 @@ class AudioRecorderService : LifecycleService() {
         audioFocusRequest = null
     }
 
-    private fun ensureNotificationChannel() {
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            getString(R.string.channel_recording_name),
-            NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-            description = getString(R.string.channel_recording_description)
-            setShowBadge(false)
-        }
-        notificationManager.createNotificationChannel(channel)
-    }
-
-    private fun updateNotification(elapsedMs: Long, estimatedBytes: Long, isPaused: Boolean) {
+    private fun updateNotification(elapsedMs: Long, isPaused: Boolean) {
         runCatching {
             notificationManager.notify(
                 NOTIFICATION_ID,
-                buildNotification(elapsedMs = elapsedMs, estimatedBytes = estimatedBytes, isPaused = isPaused),
+                buildNotification(elapsedMs = elapsedMs, isPaused = isPaused),
             )
         }
     }
 
     private fun buildNotification(
         elapsedMs: Long,
-        estimatedBytes: Long,
         isPaused: Boolean,
     ): Notification {
         val title = getString(
             if (isPaused) R.string.notification_recording_paused else R.string.notification_recording_title,
         )
-        val chTag = if (activeChannelCount == 2) "STEREO" else "MONO"
-        val contentText = "${formatDuration(elapsedMs)} • $chTag • ${activeCodec.shortLabel} ${activeBitrateKbps}k • ${formatFileSize(estimatedBytes)}"
+        val chTag = if (activeChannelCount == 2) "Stereo" else "Mono"
+        val meta = "$chTag · ${activeCodec.shortLabel} ${activeBitrateKbps} kbps"
+        val contentText = if (isPaused) {
+            "Paused at ${formatDuration(elapsedMs)} · $meta"
+        } else {
+            meta
+        }
 
-        val openAppIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val contentPendingIntent = openAppIntent?.let {
-            PendingIntent.getActivity(
-                this,
-                REQUEST_CODE_OPEN_APP,
-                it,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-        }
+        val contentPendingIntent = VoicePadNotifications.createOpenPendingIntent(
+            context = this,
+            destination = VoicePadNotifications.NotificationDestination.Recorder,
+            requestCode = REQUEST_CODE_OPEN_APP,
+        )
 
         val toggleAction = if (isPaused) {
             NotificationCompat.Action.Builder(
-                android.R.drawable.ic_media_play,
+                R.drawable.ic_notif_play,
                 getString(R.string.notification_resume),
                 servicePendingIntent(ACTION_RESUME, REQUEST_CODE_TOGGLE),
             ).build()
         } else {
             NotificationCompat.Action.Builder(
-                android.R.drawable.ic_media_pause,
+                R.drawable.ic_notif_pause,
                 getString(R.string.notification_pause),
                 servicePendingIntent(ACTION_PAUSE, REQUEST_CODE_TOGGLE),
             ).build()
         }
 
-        val stopAction = NotificationCompat.Action.Builder(
-            android.R.drawable.ic_menu_save,
+        val saveAction = NotificationCompat.Action.Builder(
+            R.drawable.ic_notif_check,
             getString(R.string.notification_stop),
             servicePendingIntent(ACTION_STOP_AND_SAVE, REQUEST_CODE_STOP),
         ).build()
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+        val builder = NotificationCompat.Builder(this, VoicePadNotifications.CHANNEL_RECORDING_LIVE)
+            .setSmallIcon(R.drawable.ic_notif_mic)
+            .setColor(VoicePadNotifications.VOICEPAD_NOTIFICATION_COLOR)
             .setContentTitle(title)
             .setContentText(contentText)
             .setContentIntent(contentPendingIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setRequestPromotedOngoing(true)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(toggleAction)
-            .addAction(stopAction)
-            .build()
+            .addAction(saveAction)
+
+        if (isPaused) {
+            builder
+                .setShowWhen(false)
+                .setUsesChronometer(false)
+                .setShortCriticalText("Paused")
+        } else {
+            builder
+                .setShowWhen(true)
+                .setUsesChronometer(true)
+                .setWhen(System.currentTimeMillis() - elapsedMs.coerceAtLeast(0L))
+        }
+
+        return builder.build()
     }
 
     private fun servicePendingIntent(action: String, requestCode: Int): PendingIntent {
@@ -837,7 +829,7 @@ class AudioRecorderService : LifecycleService() {
         const val EXTRA_LANGUAGE_CODE = "extra_language_code"
         const val EXTRA_TASK = "extra_task"
 
-        const val CHANNEL_ID = "voicepad_recording"
+        const val CHANNEL_ID = VoicePadNotifications.CHANNEL_RECORDING_LIVE
         const val NOTIFICATION_ID = 1001
 
         private const val TAG = "AudioRecorderService"

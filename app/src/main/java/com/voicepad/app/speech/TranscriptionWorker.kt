@@ -1,12 +1,12 @@
 package com.voicepad.app.speech
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
@@ -26,6 +26,7 @@ import com.voicepad.app.data.prefs.UserPreferencesRepository
 import com.voicepad.app.model.DeviceTier
 import com.voicepad.app.model.WhisperLanguages
 import com.voicepad.app.util.TitleGenerator
+import com.voicepad.app.util.VoicePadNotifications
 import com.voicepad.app.util.WordTimingEstimator
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -75,8 +76,9 @@ class TranscriptionWorker(
 
         val recording = repository.getById(recordingId) ?: return Result.success()
 
-        ensureNotificationChannel()
+        VoicePadNotifications.ensureLiveChannels(applicationContext)
         promoteToForeground(
+            recordingId = recordingId,
             title = recording.title,
             contentText = "Preparing audio for transcription…",
             progress = 0,
@@ -94,24 +96,36 @@ class TranscriptionWorker(
             )
 
             if (!modelManager.areModelsPresent(targetVariant)) {
+                val errorMessage = "${targetVariant.displayName} is not downloaded. Please download it in Settings."
                 repository.updateTranscriptionProgress(
                     id = recordingId,
                     status = TranscriptionStatus.FAILED,
                     progressChunk = 0,
                     totalChunks = 0,
-                    errorMessage = "${targetVariant.displayName} is not downloaded. Please download it in Settings.",
+                    errorMessage = errorMessage,
+                )
+                postFailureNotification(
+                    recordingId = recordingId,
+                    title = recording.title,
+                    errorMessage = errorMessage,
                 )
                 return Result.failure()
             }
 
             val audioFile = File(recording.filePath)
             if (!audioFile.isFile) {
+                val errorMessage = "Recording audio file could not be found."
                 repository.updateTranscriptionProgress(
                     id = recordingId,
                     status = TranscriptionStatus.FAILED,
                     progressChunk = 0,
                     totalChunks = 0,
-                    errorMessage = "Recording audio file could not be found.",
+                    errorMessage = errorMessage,
+                )
+                postFailureNotification(
+                    recordingId = recordingId,
+                    title = recording.title,
+                    errorMessage = errorMessage,
                 )
                 return Result.failure()
             }
@@ -128,6 +142,11 @@ class TranscriptionWorker(
                     segments = emptyList(),
                     languageCode = resolvedLanguage,
                     task = requestedTask,
+                )
+                postCompletionNotification(
+                    recordingId = recordingId,
+                    title = recording.title,
+                    snippet = applicationContext.getString(R.string.notification_no_speech),
                 )
                 return Result.success()
             }
@@ -160,6 +179,7 @@ class TranscriptionWorker(
                         errorMessage = null,
                     )
                     updateNotification(
+                        recordingId = recordingId,
                         title = recording.title,
                         contentText = "Transcribing part $displayPart of $totalChunks…",
                         progress = displayPart - 1,
@@ -280,6 +300,19 @@ class TranscriptionWorker(
                     }
                 }
             }
+            val finalTitle = runCatching { repository.getById(recordingId)?.title }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: recording.title
+            val fullText = buildFullTranscript(segments).trim()
+            val snippet = fullText.ifBlank {
+                applicationContext.getString(R.string.notification_no_speech)
+            }
+            postCompletionNotification(
+                recordingId = recordingId,
+                title = finalTitle,
+                snippet = snippet,
+            )
             Result.success()
         } catch (e: CancellationException) {
             throw e
@@ -296,6 +329,11 @@ class TranscriptionWorker(
                     errorMessage = message,
                 )
             }
+            postFailureNotification(
+                recordingId = recordingId,
+                title = recording.title,
+                errorMessage = message,
+            )
             Result.failure()
         }
     }
@@ -320,26 +358,15 @@ class TranscriptionWorker(
         ).toMutableList()
     }
 
-    private fun ensureNotificationChannel() {
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            applicationContext.getString(R.string.channel_transcription_name),
-            NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-            description = applicationContext.getString(R.string.channel_transcription_description)
-            setShowBadge(false)
-        }
-        notificationManager.createNotificationChannel(channel)
-    }
-
     private suspend fun promoteToForeground(
+        recordingId: String,
         title: String,
         contentText: String,
         progress: Int,
         max: Int,
         indeterminate: Boolean,
     ) {
-        val notification = buildNotification(title, contentText, progress, max, indeterminate)
+        val notification = buildNotification(recordingId, title, contentText, progress, max, indeterminate)
         val foregroundInfo = ForegroundInfo(
             NOTIFICATION_ID,
             notification,
@@ -355,6 +382,7 @@ class TranscriptionWorker(
     }
 
     private fun updateNotification(
+        recordingId: String,
         title: String,
         contentText: String,
         progress: Int,
@@ -364,12 +392,13 @@ class TranscriptionWorker(
         runCatching {
             notificationManager.notify(
                 NOTIFICATION_ID,
-                buildNotification(title, contentText, progress, max, indeterminate),
+                buildNotification(recordingId, title, contentText, progress, max, indeterminate),
             )
         }
     }
 
     private fun buildNotification(
+        recordingId: String,
         title: String,
         contentText: String,
         progress: Int,
@@ -377,19 +406,115 @@ class TranscriptionWorker(
         indeterminate: Boolean,
     ): Notification {
         val cancelIntent = WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
-        return NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
+        val contentIntent = VoicePadNotifications.createOpenPendingIntent(
+            context = applicationContext,
+            destination = VoicePadNotifications.NotificationDestination.Detail(recordingId),
+            requestCode = VoicePadNotifications.completionNotificationId(recordingId),
+        )
+        val builder = NotificationCompat.Builder(
+            applicationContext,
+            VoicePadNotifications.CHANNEL_TRANSCRIPTION_LIVE,
+        )
+            .setSmallIcon(R.drawable.ic_notif_transcribe)
             .setContentTitle(title.ifBlank { applicationContext.getString(R.string.app_name) })
             .setContentText(contentText)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setProgress(max, progress, indeterminate)
+            .setContentIntent(contentIntent)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(0, applicationContext.getString(R.string.notification_cancel), cancelIntent)
-            .build()
+
+        return VoicePadNotifications.applyLiveProgress(
+            builder = builder,
+            progress = progress,
+            max = max,
+            indeterminate = indeterminate,
+            shortCriticalText = VoicePadNotifications.formatCriticalPercent(
+                progress = progress,
+                max = max,
+                indeterminate = indeterminate,
+                fallbackLabel = "Sync",
+            ),
+        ).build()
+    }
+
+    private fun postCompletionNotification(
+        recordingId: String,
+        title: String,
+        snippet: String,
+    ) {
+        if (!NotificationManagerCompat.from(applicationContext).areNotificationsEnabled()) return
+        runCatching {
+            val notificationId = VoicePadNotifications.completionNotificationId(recordingId)
+            val contentIntent = VoicePadNotifications.createOpenPendingIntent(
+                context = applicationContext,
+                destination = VoicePadNotifications.NotificationDestination.Detail(recordingId),
+                requestCode = notificationId,
+            )
+            val displayTitle = title.ifBlank { applicationContext.getString(R.string.app_name) }
+            val trimmedSnippet = snippet.trim()
+            val collapsed = trimmedSnippet.take(140)
+            val notification = NotificationCompat.Builder(
+                applicationContext,
+                VoicePadNotifications.CHANNEL_TRANSCRIPTION_DONE,
+            )
+                .setSmallIcon(R.drawable.ic_notif_transcribe)
+                .setColor(VoicePadNotifications.VOICEPAD_NOTIFICATION_COLOR)
+                .setContentTitle(applicationContext.getString(R.string.notification_transcript_ready))
+                .setSubText(displayTitle)
+                .setContentText(collapsed)
+                .setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .setBigContentTitle(displayTitle)
+                        .bigText(trimmedSnippet.take(500)),
+                )
+                .setContentIntent(contentIntent)
+                .setAutoCancel(true)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .build()
+            notificationManager.notify(notificationId, notification)
+        }
+    }
+
+    private fun postFailureNotification(
+        recordingId: String,
+        title: String,
+        errorMessage: String,
+    ) {
+        if (!NotificationManagerCompat.from(applicationContext).areNotificationsEnabled()) return
+        runCatching {
+            val notificationId = VoicePadNotifications.completionNotificationId(recordingId)
+            val contentIntent = VoicePadNotifications.createOpenPendingIntent(
+                context = applicationContext,
+                destination = VoicePadNotifications.NotificationDestination.Detail(recordingId),
+                requestCode = notificationId,
+            )
+            val displayTitle = title.ifBlank { applicationContext.getString(R.string.app_name) }
+            val notification = NotificationCompat.Builder(
+                applicationContext,
+                VoicePadNotifications.CHANNEL_TRANSCRIPTION_DONE,
+            )
+                .setSmallIcon(R.drawable.ic_notif_transcribe)
+                .setColor(VoicePadNotifications.VOICEPAD_NOTIFICATION_COLOR)
+                .setContentTitle(applicationContext.getString(R.string.notification_transcript_failed))
+                .setSubText(displayTitle)
+                .setContentText(errorMessage)
+                .setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .setBigContentTitle(displayTitle)
+                        .bigText(errorMessage),
+                )
+                .setContentIntent(contentIntent)
+                .setAutoCancel(true)
+                .setCategory(NotificationCompat.CATEGORY_ERROR)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .build()
+            notificationManager.notify(notificationId, notification)
+        }
     }
 
     companion object {
-        const val CHANNEL_ID = "voicepad_transcription"
+        const val CHANNEL_ID = VoicePadNotifications.CHANNEL_TRANSCRIPTION_LIVE
         const val NOTIFICATION_ID = 2002
         const val UNIQUE_WORK_NAME = "voicepad_transcription_queue"
 

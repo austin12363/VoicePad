@@ -2,6 +2,7 @@ package com.voicepad.app.ui.components
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -9,11 +10,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -26,7 +28,6 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -38,15 +39,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.voicepad.app.ui.theme.LocalReducedMotion
 import com.voicepad.app.ui.theme.VoicePadTabularStyles
 import com.voicepad.app.util.formatDuration
 import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
- * Floating tonal playback dock with tactile play/pause, drag-safe scrubber slider,
- * tabular timestamp readout, and hairline speed cycle pill.
+ * Floating borderless Material 3 Expressive playback dock with `48.dp` play/pause,
+ * `SliderState`-backed scrubber, tabular timestamp readout, and `48.dp` speed cycle pill.
  */
 @Composable
 fun FloatingPlaybackBar(
@@ -62,6 +65,8 @@ fun FloatingPlaybackBar(
 ) {
     val safeDurationMs = durationMs.coerceAtLeast(0L)
     val clampedPositionMs = positionMs.coerceIn(0L, safeDurationMs)
+    val reducedMotion = LocalReducedMotion.current
+    val haptics = rememberVoicePadHaptics()
 
     var isDragging by remember { mutableStateOf(false) }
     var dragPositionFloat by remember { mutableFloatStateOf(0f) }
@@ -76,56 +81,57 @@ fun FloatingPlaybackBar(
 
     val buttonContainer by animateColorAsState(
         targetValue = when {
-            !enabled -> MaterialTheme.colorScheme.surfaceContainerHighest
+            !enabled -> MaterialTheme.colorScheme.surfaceContainerHigh
             isPlaying -> MaterialTheme.colorScheme.primary
-            else -> MaterialTheme.colorScheme.surfaceContainerHighest
+            else -> MaterialTheme.colorScheme.primaryContainer
         },
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = if (reducedMotion) snap() else tween(durationMillis = 180),
         label = "playback_btn_fill",
     )
     val buttonContent by animateColorAsState(
         targetValue = when {
             !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
             isPlaying -> MaterialTheme.colorScheme.onPrimary
-            else -> MaterialTheme.colorScheme.onSurface
+            else -> MaterialTheme.colorScheme.onPrimaryContainer
         },
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = if (reducedMotion) snap() else tween(durationMillis = 180),
         label = "playback_btn_icon",
     )
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 0.dp,
+        shape = RoundedCornerShape(32.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        shadowElevation = 4.dp,
         tonalElevation = 0.dp,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Surface(
-                onClick = onTogglePlayPause,
+                onClick = {
+                    haptics.primaryAction()
+                    onTogglePlayPause()
+                },
                 enabled = enabled,
-                modifier = Modifier.size(44.dp),
+                modifier = Modifier.size(48.dp),
                 shape = CircleShape,
                 color = buttonContainer,
-                border = if (!isPlaying && enabled) {
-                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                } else {
-                    null
-                },
                 shadowElevation = 0.dp,
                 tonalElevation = 0.dp,
             ) {
                 AnimatedContent(
                     targetState = isPlaying,
                     transitionSpec = {
-                        (fadeIn(tween(120)) + scaleIn(initialScale = 0.8f, animationSpec = spring(dampingRatio = 0.72f)))
-                            .togetherWith(fadeOut(tween(100)) + scaleOut(targetScale = 0.8f))
+                        if (reducedMotion) {
+                            fadeIn(snap()).togetherWith(fadeOut(snap()))
+                        } else {
+                            (fadeIn(tween(120)) + scaleIn(initialScale = 0.8f, animationSpec = spring(dampingRatio = 0.72f)))
+                                .togetherWith(fadeOut(tween(100)) + scaleOut(targetScale = 0.8f))
+                        }
                     },
                     contentAlignment = Alignment.Center,
                     label = "playback_icon_anim",
@@ -134,7 +140,7 @@ fun FloatingPlaybackBar(
                         imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         contentDescription = if (playing) "Pause playback" else "Play recording",
                         tint = buttonContent,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(24.dp),
                     )
                 }
             }
@@ -145,7 +151,7 @@ fun FloatingPlaybackBar(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Slider(
+                ExpressiveSlider(
                     value = sliderValue,
                     onValueChange = { next ->
                         isDragging = true
@@ -154,6 +160,7 @@ fun FloatingPlaybackBar(
                     onValueChangeFinished = {
                         val targetMs = dragPositionFloat.toLong().coerceIn(0L, safeDurationMs)
                         isDragging = false
+                        haptics.tap()
                         onSeekTo(targetMs)
                     },
                     valueRange = 0f..sliderMax,
@@ -161,11 +168,11 @@ fun FloatingPlaybackBar(
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.primary,
                         activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(26.dp),
+                        .height(28.dp),
                 )
                 Row(
                     modifier = Modifier
@@ -190,24 +197,32 @@ fun FloatingPlaybackBar(
             Spacer(modifier = Modifier.width(10.dp))
 
             Surface(
-                onClick = onCycleSpeed,
+                onClick = {
+                    haptics.tap()
+                    onCycleSpeed()
+                },
                 enabled = enabled,
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 shadowElevation = 0.dp,
                 tonalElevation = 0.dp,
+                modifier = Modifier.defaultMinSize(minWidth = 52.dp, minHeight = 48.dp),
             ) {
-                Text(
-                    text = formatPlaybackSpeed(playbackSpeed),
-                    style = VoicePadTabularStyles.monoBadge,
-                    color = if (enabled) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                    },
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = formatPlaybackSpeed(playbackSpeed),
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = if (enabled) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                }
             }
         }
     }

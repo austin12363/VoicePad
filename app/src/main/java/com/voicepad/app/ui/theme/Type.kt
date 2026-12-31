@@ -55,125 +55,156 @@ val JetBrainsMonoFontFamily = FontFamily(
     ),
 )
 
+private val DisplayLargeBase = TextStyle(
+    fontFamily = PlusJakartaSansFontFamily,
+    fontWeight = FontWeight.Bold,
+    fontSize = 48.sp,
+    lineHeight = 54.sp,
+    letterSpacing = (-1.2).sp,
+)
+private val DisplayMediumBase = TextStyle(
+    fontFamily = PlusJakartaSansFontFamily,
+    fontWeight = FontWeight.Bold,
+    fontSize = 36.sp,
+    lineHeight = 42.sp,
+    letterSpacing = (-0.8).sp,
+)
+private val DisplaySmallBase = TextStyle(
+    fontFamily = PlusJakartaSansFontFamily,
+    fontWeight = FontWeight.SemiBold,
+    fontSize = 30.sp,
+    lineHeight = 36.sp,
+    letterSpacing = (-0.5).sp,
+)
+private val HeadlineLargeBase = TextStyle(
+    fontFamily = PlusJakartaSansFontFamily,
+    fontWeight = FontWeight.Bold,
+    fontSize = 28.sp,
+    lineHeight = 34.sp,
+    letterSpacing = (-0.4).sp,
+)
+private val HeadlineMediumBase = TextStyle(
+    fontFamily = PlusJakartaSansFontFamily,
+    fontWeight = FontWeight.SemiBold,
+    fontSize = 24.sp,
+    lineHeight = 30.sp,
+    letterSpacing = (-0.25).sp,
+)
+private val HeadlineSmallBase = TextStyle(
+    fontFamily = PlusJakartaSansFontFamily,
+    fontWeight = FontWeight.SemiBold,
+    fontSize = 20.sp,
+    lineHeight = 26.sp,
+    letterSpacing = (-0.15).sp,
+)
+private val TitleLargeBase = TextStyle(
+    fontFamily = PlusJakartaSansFontFamily,
+    fontWeight = FontWeight.SemiBold,
+    fontSize = 20.sp,
+    lineHeight = 26.sp,
+    letterSpacing = (-0.1).sp,
+)
+private val TitleMediumBase = TextStyle(
+    fontFamily = PlusJakartaSansFontFamily,
+    fontWeight = FontWeight.SemiBold,
+    fontSize = 16.sp,
+    lineHeight = 22.sp,
+    letterSpacing = 0.sp,
+)
+private val TitleSmallBase = TextStyle(
+    fontFamily = PlusJakartaSansFontFamily,
+    fontWeight = FontWeight.SemiBold,
+    fontSize = 14.sp,
+    lineHeight = 20.sp,
+    letterSpacing = 0.05.sp,
+)
+private val BodyLargeBase = TextStyle(
+    fontFamily = PlusJakartaSansFontFamily,
+    fontWeight = FontWeight.Normal,
+    fontSize = 16.sp,
+    lineHeight = 25.sp,
+    letterSpacing = 0.1.sp,
+)
+private val BodyMediumBase = TextStyle(
+    fontFamily = PlusJakartaSansFontFamily,
+    fontWeight = FontWeight.Normal,
+    fontSize = 14.sp,
+    lineHeight = 20.sp,
+    letterSpacing = 0.15.sp,
+)
+private val BodySmallBase = TextStyle(
+    fontFamily = PlusJakartaSansFontFamily,
+    fontWeight = FontWeight.Normal,
+    fontSize = 12.sp,
+    lineHeight = 17.sp,
+    letterSpacing = 0.2.sp,
+)
+private val LabelLargeBase = TextStyle(
+    fontFamily = PlusJakartaSansFontFamily,
+    fontWeight = FontWeight.SemiBold,
+    fontSize = 14.sp,
+    lineHeight = 20.sp,
+    letterSpacing = 0.1.sp,
+)
+private val LabelMediumBase = TextStyle(
+    fontFamily = PlusJakartaSansFontFamily,
+    fontWeight = FontWeight.Medium,
+    fontSize = 12.sp,
+    lineHeight = 16.sp,
+    letterSpacing = 0.2.sp,
+)
+private val LabelSmallBase = TextStyle(
+    fontFamily = PlusJakartaSansFontFamily,
+    fontWeight = FontWeight.Medium,
+    fontSize = 11.sp,
+    lineHeight = 14.sp,
+    letterSpacing = 0.25.sp,
+)
+
 val VoicePadTypography = Typography(
-    displayLarge = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.ExtraBold,
-        fontSize = 48.sp,
-        lineHeight = 54.sp,
-        letterSpacing = (-1.2).sp,
-    ),
-    displayMedium = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 36.sp,
-        lineHeight = 42.sp,
-        letterSpacing = (-0.8).sp,
-    ),
-    displaySmall = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 30.sp,
-        lineHeight = 36.sp,
-        letterSpacing = (-0.5).sp,
-    ),
-    headlineLarge = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.Bold,
-        fontSize = 28.sp,
-        lineHeight = 34.sp,
-        letterSpacing = (-0.4).sp,
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
-        letterSpacing = (-0.25).sp,
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
-        letterSpacing = (-0.15).sp,
-    ),
-    titleLarge = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
-        letterSpacing = (-0.1).sp,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
-        letterSpacing = 0.sp,
-    ),
-    titleSmall = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.05.sp,
-    ),
-    bodyLarge = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 16.sp,
-        lineHeight = 26.sp,
-        letterSpacing = 0.1.sp,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 21.sp,
-        letterSpacing = 0.15.sp,
-    ),
-    bodySmall = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 17.sp,
-        letterSpacing = 0.2.sp,
-    ),
-    labelLarge = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 14.sp,
-        lineHeight = 20.sp,
-        letterSpacing = 0.1.sp,
-    ),
-    labelMedium = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.35.sp,
-    ),
-    labelSmall = TextStyle(
-        fontFamily = PlusJakartaSansFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 0.4.sp,
-    ),
+    displayLarge = DisplayLargeBase,
+    displayMedium = DisplayMediumBase,
+    displaySmall = DisplaySmallBase,
+    headlineLarge = HeadlineLargeBase,
+    headlineMedium = HeadlineMediumBase,
+    headlineSmall = HeadlineSmallBase,
+    titleLarge = TitleLargeBase,
+    titleMedium = TitleMediumBase,
+    titleSmall = TitleSmallBase,
+    bodyLarge = BodyLargeBase,
+    bodyMedium = BodyMediumBase,
+    bodySmall = BodySmallBase,
+    labelLarge = LabelLargeBase,
+    labelMedium = LabelMediumBase,
+    labelSmall = LabelSmallBase,
+    displayLargeEmphasized = DisplayLargeBase.copy(fontWeight = FontWeight.ExtraBold),
+    displayMediumEmphasized = DisplayMediumBase.copy(fontWeight = FontWeight.ExtraBold),
+    displaySmallEmphasized = DisplaySmallBase.copy(fontWeight = FontWeight.Bold),
+    headlineLargeEmphasized = HeadlineLargeBase.copy(fontWeight = FontWeight.ExtraBold),
+    headlineMediumEmphasized = HeadlineMediumBase.copy(fontWeight = FontWeight.Bold),
+    headlineSmallEmphasized = HeadlineSmallBase.copy(fontWeight = FontWeight.Bold),
+    titleLargeEmphasized = TitleLargeBase.copy(fontWeight = FontWeight.Bold),
+    titleMediumEmphasized = TitleMediumBase.copy(fontWeight = FontWeight.Bold),
+    titleSmallEmphasized = TitleSmallBase.copy(fontWeight = FontWeight.Bold),
+    bodyLargeEmphasized = BodyLargeBase.copy(fontWeight = FontWeight.Medium),
+    bodyMediumEmphasized = BodyMediumBase.copy(fontWeight = FontWeight.Medium),
+    bodySmallEmphasized = BodySmallBase.copy(fontWeight = FontWeight.Medium),
+    labelLargeEmphasized = LabelLargeBase.copy(fontWeight = FontWeight.Bold),
+    labelMediumEmphasized = LabelMediumBase.copy(fontWeight = FontWeight.SemiBold),
+    labelSmallEmphasized = LabelSmallBase.copy(fontWeight = FontWeight.SemiBold),
 )
 
 /**
- * Tabular monospace text styles (`tnum`) for timers, scrubbers, byte counters,
- * and technical language/metadata badges so digits never jitter horizontally.
+ * Tabular monospace text styles (`tnum`) reserved strictly for numeric readouts
+ * (timers, scrubbers, counters) so digits never jitter horizontally.
  */
 object VoicePadTabularStyles {
     val timerDisplay = TextStyle(
         fontFamily = JetBrainsMonoFontFamily,
         fontWeight = FontWeight.Medium,
-        fontSize = 48.sp,
-        lineHeight = 52.sp,
-        letterSpacing = (-1.5).sp,
+        fontSize = 56.sp,
+        lineHeight = 60.sp,
+        letterSpacing = (-2.0).sp,
         fontFeatureSettings = "tnum",
     )
 
@@ -205,11 +236,11 @@ object VoicePadTabularStyles {
     )
 
     val monoBadge = TextStyle(
-        fontFamily = JetBrainsMonoFontFamily,
-        fontWeight = FontWeight.Medium,
+        fontFamily = PlusJakartaSansFontFamily,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.6.sp,
+        letterSpacing = 0.1.sp,
         fontFeatureSettings = "tnum",
     )
 }

@@ -19,7 +19,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -31,6 +30,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -66,11 +66,19 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -80,6 +88,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -94,11 +103,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -106,7 +115,6 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -119,13 +127,20 @@ import com.voicepad.app.data.db.TranscriptionStatus
 import com.voicepad.app.data.prefs.UserPreferencesRepository
 import com.voicepad.app.model.WhisperLanguages
 import com.voicepad.app.ui.components.CreateOrEditGroupDialog
+import com.voicepad.app.ui.components.ExpressiveSectionHeader
+import com.voicepad.app.ui.components.ExpressiveTonalPill
 import com.voicepad.app.ui.components.GroupBadgePill
 import com.voicepad.app.ui.components.GroupPickerBottomSheet
 import com.voicepad.app.ui.components.LanguageSelectorBottomSheet
 import com.voicepad.app.ui.components.MorphingMiniRecorder
 import com.voicepad.app.ui.components.TranscriptionStatusBadge
 import com.voicepad.app.ui.components.groupColorFor
+import com.voicepad.app.ui.components.rememberVoicePadHaptics
+import com.voicepad.app.ui.theme.LocalIsDarkTheme
+import com.voicepad.app.ui.theme.LocalReducedMotion
 import com.voicepad.app.ui.theme.VoicePadTabularStyles
+import com.voicepad.app.ui.theme.expressiveCardContainerColor
+import com.voicepad.app.ui.theme.expressiveGroupedShape
 import com.voicepad.app.util.ExportUtils
 import com.voicepad.app.util.TitleGenerator
 import com.voicepad.app.util.formatDuration
@@ -147,8 +162,10 @@ fun LibraryScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberVoicePadHaptics()
+    val reducedMotion = LocalReducedMotion.current
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     val recordings by viewModel.recordings.collectAsStateWithLifecycle()
     val allRecordingsCount by viewModel.allRecordingsCount.collectAsStateWithLifecycle()
@@ -226,7 +243,7 @@ fun LibraryScreen(
     PredictiveBackHandler(enabled = isSelectionMode || isSearchActive) { progress ->
         try {
             progress.collect { backEvent ->
-                backProgress = backEvent.progress
+                backProgress = if (reducedMotion) 0f else backEvent.progress
             }
             backProgress = 0f
             when {
@@ -257,9 +274,22 @@ fun LibraryScreen(
         }
     }
 
+    val librarySubtitle = when (allRecordingsCount) {
+        0 -> "Offline voice studio"
+        1 -> "1 recording"
+        else -> "$allRecordingsCount recordings"
+    }
+
     Scaffold(
         modifier = modifier
             .fillMaxSize()
+            .let {
+                if (!isSelectionMode && !isSearchActive) {
+                    it.nestedScroll(scrollBehavior.nestedScrollConnection)
+                } else {
+                    it
+                }
+            }
             .graphicsLayer {
                 if (backProgress > 0f) {
                     val scale = 1f - (backProgress * 0.03f)
@@ -270,40 +300,39 @@ fun LibraryScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = if (isSelectionMode) {
-                        MaterialTheme.colorScheme.surfaceContainerLow
-                    } else {
-                        MaterialTheme.colorScheme.surface
+            if (isSelectionMode || isSearchActive) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = if (isSelectionMode) {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        titleContentColor = MaterialTheme.colorScheme.onSurface,
+                        navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                        actionIconContentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    navigationIcon = {
+                        IconButton(
+                            onClick = {
+                                haptics.tap()
+                                if (isSelectionMode) viewModel.clearSelection()
+                                else viewModel.toggleSearch()
+                            },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (isSelectionMode) {
+                                    Icons.Rounded.Close
+                                } else {
+                                    Icons.AutoMirrored.Rounded.ArrowBack
+                                },
+                                contentDescription = if (isSelectionMode) "Exit selection" else "Close search",
+                            )
+                        }
                     },
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    actionIconContentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-                navigationIcon = {
-                    when {
-                        isSelectionMode -> {
-                            IconButton(onClick = viewModel::clearSelection) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Exit selection",
-                                )
-                            }
-                        }
-                        isSearchActive -> {
-                            IconButton(onClick = viewModel::toggleSearch) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Close search",
-                                )
-                            }
-                        }
-                    }
-                },
-                title = {
-                    when {
-                        isSelectionMode -> {
+                    title = {
+                        if (isSelectionMode) {
                             Text(
                                 text = "${selectedIds.size} selected",
                                 style = MaterialTheme.typography.titleLarge.copy(
@@ -311,84 +340,113 @@ fun LibraryScreen(
                                 ),
                                 maxLines = 1,
                             )
-                        }
-                        isSearchActive -> {
+                        } else {
                             InlineSearchPill(
                                 query = searchQuery,
                                 onQueryChange = viewModel::updateSearchQuery,
                                 onClear = viewModel::clearSearch,
                             )
                         }
-                        else -> {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Text(
-                                    text = "VoicePad",
-                                    style = MaterialTheme.typography.headlineMedium.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = (-0.6).sp,
-                                    ),
-                                    maxLines = 1,
-                                )
-                                if (allRecordingsCount > 0) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        shadowElevation = 0.dp,
-                                        tonalElevation = 0.dp,
-                                    ) {
-                                        Text(
-                                            text = allRecordingsCount.toString(),
-                                            style = VoicePadTabularStyles.monoBadge,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                        )
+                    },
+                    actions = {
+                        if (isSelectionMode) {
+                            IconButton(
+                                onClick = {
+                                    haptics.tap()
+                                    if (allSelected) {
+                                        viewModel.clearSelection()
+                                    } else {
+                                        viewModel.selectAll(recordings.map { it.id })
                                     }
-                                }
+                                },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = if (allSelected) {
+                                        Icons.Rounded.Deselect
+                                    } else {
+                                        Icons.Rounded.SelectAll
+                                    },
+                                    contentDescription = if (allSelected) "Deselect all" else "Select all",
+                                )
+                            }
+                        } else {
+                            IconButton(
+                                onClick = {
+                                    haptics.tap()
+                                    onOpenSettings()
+                                },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = "Settings",
+                                )
                             }
                         }
-                    }
-                },
-                actions = {
-                    if (isSelectionMode) {
-                        IconButton(
+                    },
+                )
+            } else {
+                LargeFlexibleTopAppBar(
+                    title = {
+                        Text(
+                            text = "VoicePad",
+                            maxLines = 1,
+                        )
+                    },
+                    subtitle = {
+                        Text(
+                            text = librarySubtitle,
+                            maxLines = 1,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        )
+                    },
+                    actions = {
+                        FilledTonalIconButton(
                             onClick = {
-                                if (allSelected) {
-                                    viewModel.clearSelection()
-                                } else {
-                                    viewModel.selectAll(recordings.map { it.id })
-                                }
+                                haptics.tap()
+                                viewModel.toggleSearch()
                             },
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            modifier = Modifier.size(48.dp),
                         ) {
                             Icon(
-                                imageVector = if (allSelected) {
-                                    Icons.Rounded.Deselect
-                                } else {
-                                    Icons.Rounded.SelectAll
-                                },
-                                contentDescription = if (allSelected) "Deselect all" else "Select all",
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = "Search recordings",
                             )
                         }
-                    } else {
-                        if (!isSearchActive) {
-                            IconButton(onClick = viewModel::toggleSearch) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = "Search recordings",
-                                )
-                            }
-                        }
-                        IconButton(onClick = onOpenSettings) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        FilledTonalIconButton(
+                            onClick = {
+                                haptics.tap()
+                                onOpenSettings()
+                            },
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            modifier = Modifier
+                                .padding(end = 8.dp)
+                                .size(48.dp),
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Settings,
                                 contentDescription = "Settings",
                             )
                         }
-                    }
-                },
-            )
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        titleContentColor = MaterialTheme.colorScheme.onSurface,
+                        actionIconContentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    scrollBehavior = scrollBehavior,
+                )
+            }
         },
     ) { innerPadding ->
         Box(
@@ -404,10 +462,16 @@ fun LibraryScreen(
                         groupCounts = groupCounts,
                         totalCount = allRecordingsCount,
                         selectedFilter = selectedGroupFilter,
-                        onSelectFilter = viewModel::selectGroupFilter,
-                        onAddGroup = { showCreateGroupDialog = true },
+                        onSelectFilter = {
+                            haptics.tap()
+                            viewModel.selectGroupFilter(it)
+                        },
+                        onAddGroup = {
+                            haptics.tap()
+                            showCreateGroupDialog = true
+                        },
                         onLongPressGroup = { group ->
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            haptics.longPress()
                             editingGroup = group
                         },
                     )
@@ -415,8 +479,8 @@ fun LibraryScreen(
 
                 AnimatedVisibility(
                     visible = showPermissionBanner && !hasMicPermission,
-                    enter = fadeIn(tween(180)),
-                    exit = fadeOut(tween(140)),
+                    enter = fadeIn(tween(if (reducedMotion) 0 else 180)),
+                    exit = fadeOut(tween(if (reducedMotion) 0 else 140)),
                 ) {
                     LibraryNoticeBanner(
                         icon = Icons.Rounded.MicOff,
@@ -444,8 +508,8 @@ fun LibraryScreen(
 
                 AnimatedVisibility(
                     visible = session.errorMessage != null,
-                    enter = fadeIn(tween(180)),
-                    exit = fadeOut(tween(140)),
+                    enter = fadeIn(tween(if (reducedMotion) 0 else 180)),
+                    exit = fadeOut(tween(if (reducedMotion) 0 else 140)),
                 ) {
                     LibraryErrorBanner(
                         message = session.errorMessage.orEmpty(),
@@ -484,16 +548,18 @@ fun LibraryScreen(
                             ),
                         ) {
                             groupedRecordings.forEachIndexed { groupIndex, group ->
+                                val bucketTitle = group.bucket.label
+                                    .lowercase(Locale.getDefault())
+                                    .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+
                                 item(key = "header_${group.bucket.name}") {
-                                    Text(
-                                        text = group.bucket.label,
-                                        style = VoicePadTabularStyles.monoBadge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ExpressiveSectionHeader(
+                                        title = bucketTitle,
                                         modifier = Modifier.padding(
-                                            start = 24.dp,
-                                            end = 24.dp,
+                                            start = 16.dp,
+                                            end = 16.dp,
                                             top = if (groupIndex == 0) 6.dp else 18.dp,
-                                            bottom = 8.dp,
+                                            bottom = 2.dp,
                                         ),
                                     )
                                 }
@@ -502,7 +568,6 @@ fun LibraryScreen(
                                     items = group.items,
                                     key = { _, item -> item.id },
                                 ) { itemIndex, recording ->
-                                    val isFirst = itemIndex == 0
                                     val isLast = itemIndex == group.items.lastIndex
                                     val isSelected = recording.id in selectedIds
                                     RecordingGroupCard(
@@ -511,19 +576,21 @@ fun LibraryScreen(
                                         showGroupChip = selectedGroupFilter == GroupFilter.All,
                                         bucket = group.bucket,
                                         is24Hour = is24Hour,
-                                        isFirst = isFirst,
-                                        isLast = isLast,
+                                        position = itemIndex,
+                                        total = group.items.size,
                                         isSelectionMode = isSelectionMode,
                                         isSelected = isSelected,
                                         onClick = {
                                             if (isSelectionMode) {
+                                                haptics.tap()
                                                 viewModel.toggleSelection(recording.id)
                                             } else {
+                                                haptics.tap()
                                                 onOpenDetail(recording.id)
                                             }
                                         },
                                         onLongClick = {
-                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            haptics.longPress()
                                             viewModel.enterSelection(recording.id)
                                         },
                                         onRename = { pendingRenameRecording = recording },
@@ -533,7 +600,7 @@ fun LibraryScreen(
                                         onDelete = { pendingDeleteIds = setOf(recording.id) },
                                     )
                                     if (!isLast) {
-                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Spacer(modifier = Modifier.height(2.dp))
                                     }
                                 }
                             }
@@ -542,7 +609,7 @@ fun LibraryScreen(
                 }
             }
 
-            // Floating bottom layer: Selection Action Dock OR Morphing Mini-Recorder Popup
+            // Floating bottom layer: Vibrant HorizontalFloatingToolbar (selection) OR Morphing Mini-Recorder Popup
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -555,16 +622,26 @@ fun LibraryScreen(
                     val selectedItems = remember(recordings, selectedIds) {
                         recordings.filter { it.id in selectedIds }
                     }
-                    SelectionActionDock(
+                    SelectionFloatingToolbar(
                         selectedCount = selectedIds.size,
                         onRename = {
                             if (selectedItems.size == 1) {
+                                haptics.tap()
                                 pendingRenameRecording = selectedItems.first()
                             }
                         },
-                        onGroup = { pendingGroupAssignIds = selectedIds.toSet() },
-                        onShare = { shareSelection(selectedItems) },
-                        onDelete = { pendingDeleteIds = selectedIds.toSet() },
+                        onGroup = {
+                            haptics.tap()
+                            pendingGroupAssignIds = selectedIds.toSet()
+                        },
+                        onShare = {
+                            haptics.tap()
+                            shareSelection(selectedItems)
+                        },
+                        onDelete = {
+                            haptics.reject()
+                            pendingDeleteIds = selectedIds.toSet()
+                        },
                     )
                 } else {
                     MorphingMiniRecorder(
@@ -689,12 +766,13 @@ fun LibraryScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
+                        haptics.reject()
                         pendingDeleteIds = null
                         viewModel.deleteRecordings(idsToDelete)
                     },
                 ) {
                     Text(
-                        text = if (idsToDelete.size == 1) "Delete" else "Delete All",
+                        text = if (idsToDelete.size == 1) "Delete" else "Delete all",
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
@@ -732,14 +810,14 @@ private fun GroupFilterBar(
     onAddGroup: () -> Unit,
     onLongPressGroup: (RecordingGroupEntity) -> Unit,
 ) {
-    val isDark = MaterialTheme.colorScheme.surface.red < 0.3f && MaterialTheme.colorScheme.surface.green < 0.3f
+    val isDark = LocalIsDarkTheme.current
     val ungroupedCount = groupCounts[LibraryViewModel.UNGROUPED_COUNT_KEY] ?: 0
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -773,13 +851,13 @@ private fun GroupFilterBar(
         Surface(
             onClick = onAddGroup,
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             shadowElevation = 0.dp,
             tonalElevation = 0.dp,
+            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 40.dp),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
@@ -787,12 +865,12 @@ private fun GroupFilterBar(
                     imageVector = Icons.Rounded.Add,
                     contentDescription = "New group",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(18.dp),
                 )
                 if (groups.isEmpty()) {
                     Text(
                         text = "Group",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -806,71 +884,69 @@ private fun GroupFilterBar(
 private fun GroupFilterChip(
     label: String,
     count: Int,
-    dotColor: androidx.compose.ui.graphics.Color?,
+    dotColor: Color?,
     selected: Boolean,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
 ) {
-    Surface(
+    // 48dp minimum touch target wrapping a clean borderless tonal chip
+    Box(
         modifier = Modifier
+            .defaultMinSize(minHeight = 48.dp)
             .clip(CircleShape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
             ),
-        shape = CircleShape,
-        color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (selected) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            },
-        ),
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
+        contentAlignment = Alignment.Center,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        Surface(
+            shape = CircleShape,
+            color = if (selected) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+            shadowElevation = 0.dp,
+            tonalElevation = 0.dp,
         ) {
-            if (dotColor != null) {
-                Box(
-                    modifier = Modifier
-                        .size(7.dp)
-                        .clip(CircleShape)
-                        .background(dotColor),
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                ),
-                color = if (selected) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurface
-                },
-                maxLines = 1,
-            )
-            if (count > 0) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (dotColor != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(dotColor),
+                    )
+                }
                 Text(
-                    text = count.toString(),
-                    style = VoicePadTabularStyles.monoBadge.copy(fontSize = 10.sp),
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    ),
                     color = if (selected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                        MaterialTheme.colorScheme.onPrimaryContainer
                     } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
+                        MaterialTheme.colorScheme.onSurface
                     },
                     maxLines = 1,
                 )
+                if (count > 0) {
+                    Text(
+                        text = count.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }
@@ -884,8 +960,8 @@ private fun RecordingGroupCard(
     showGroupChip: Boolean,
     bucket: DateBucket,
     is24Hour: Boolean,
-    isFirst: Boolean,
-    isLast: Boolean,
+    position: Int,
+    total: Int,
     isSelectionMode: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
@@ -897,33 +973,17 @@ private fun RecordingGroupCard(
     onDelete: () -> Unit,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-
-    val topRadius = if (isFirst) 22.dp else 6.dp
-    val bottomRadius = if (isLast) 22.dp else 6.dp
-    val shape = RoundedCornerShape(
-        topStart = topRadius,
-        topEnd = topRadius,
-        bottomStart = bottomRadius,
-        bottomEnd = bottomRadius,
-    )
+    val reducedMotion = LocalReducedMotion.current
+    val shape = expressiveGroupedShape(position = position, total = total)
 
     val containerColor by animateColorAsState(
         targetValue = if (isSelected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
         } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
+            expressiveCardContainerColor()
         },
-        animationSpec = tween(160),
+        animationSpec = tween(if (reducedMotion) 0 else 160),
         label = "card_container",
-    )
-    val borderColor by animateColorAsState(
-        targetValue = if (isSelected) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-        },
-        animationSpec = tween(160),
-        label = "card_border",
     )
 
     val isFallbackClockTitle = remember(recording.title) {
@@ -932,7 +992,6 @@ private fun RecordingGroupCard(
     val compactTime = remember(recording.createdAtEpochMs, bucket, is24Hour) {
         formatCompactTimestamp(recording.createdAtEpochMs, bucket, is24Hour)
     }
-    // Never repeat today's clock time under a fallback title that already displays it.
     val showTimestamp = !isFallbackClockTitle || bucket == DateBucket.EARLIER
     val hasSnippet = (recording.status == TranscriptionStatus.COMPLETED || recording.status == TranscriptionStatus.TRANSCRIBING) &&
         recording.fullTranscript.isNotBlank()
@@ -951,7 +1010,6 @@ private fun RecordingGroupCard(
             ),
         shape = shape,
         color = containerColor,
-        border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor),
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
     ) {
@@ -961,20 +1019,20 @@ private fun RecordingGroupCard(
                 .padding(
                     start = 16.dp,
                     end = if (isSelectionMode) 16.dp else 4.dp,
-                    top = 11.dp,
-                    bottom = 11.dp,
+                    top = 12.dp,
+                    bottom = 12.dp,
                 ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             AnimatedVisibility(
                 visible = isSelectionMode,
-                enter = scaleIn(tween(150)) + fadeIn(tween(120)),
-                exit = scaleOut(tween(120)) + fadeOut(tween(100)),
+                enter = scaleIn(tween(if (reducedMotion) 0 else 150)) + fadeIn(tween(if (reducedMotion) 0 else 120)),
+                exit = scaleOut(tween(if (reducedMotion) 0 else 120)) + fadeOut(tween(if (reducedMotion) 0 else 100)),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(22.dp)
+                        .size(24.dp)
                         .clip(CircleShape)
                         .background(
                             if (isSelected) {
@@ -990,7 +1048,7 @@ private fun RecordingGroupCard(
                             imageVector = Icons.Rounded.Check,
                             contentDescription = "Selected",
                             tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier.size(15.dp),
                         )
                     }
                 }
@@ -998,18 +1056,16 @@ private fun RecordingGroupCard(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                // Row 1: Smart title + tabular duration + overflow menu
+                // Row 1: Smart title + tabular duration + 48dp overflow button
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = recording.title,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                        ),
+                        style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1026,22 +1082,22 @@ private fun RecordingGroupCard(
                         Box {
                             IconButton(
                                 onClick = { menuExpanded = true },
-                                modifier = Modifier.size(30.dp),
+                                modifier = Modifier.size(48.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.MoreVert,
                                     contentDescription = "More options",
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                             DropdownMenu(
                                 expanded = menuExpanded,
                                 onDismissRequest = { menuExpanded = false },
-                                shape = RoundedCornerShape(16.dp),
+                                shape = RoundedCornerShape(18.dp),
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 tonalElevation = 0.dp,
-                                shadowElevation = 0.dp,
+                                shadowElevation = 4.dp,
                             ) {
                                 DropdownMenuItem(
                                     text = { Text("Rename", style = MaterialTheme.typography.bodyMedium) },
@@ -1114,7 +1170,7 @@ private fun RecordingGroupCard(
                 if (hasSnippet) {
                     Text(
                         text = recording.fullTranscript.replace('\n', ' ').trim(),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1123,7 +1179,7 @@ private fun RecordingGroupCard(
                 } else if (hasFailureDetail) {
                     Text(
                         text = recording.errorMessage.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1131,7 +1187,7 @@ private fun RecordingGroupCard(
                     )
                 }
 
-                // Row 3: Compact metadata footer (non-redundant timestamp, size, stereo/group/language chips)
+                // Row 3: Calm metadata footer (timestamp, size, stereo/language/group chips)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1142,9 +1198,7 @@ private fun RecordingGroupCard(
                     if (showTimestamp) {
                         Text(
                             text = compactTime,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFeatureSettings = "tnum",
-                            ),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                             maxLines = 1,
                         )
@@ -1152,32 +1206,27 @@ private fun RecordingGroupCard(
                     }
                     Text(
                         text = formatFileSize(recording.fileSizeBytes),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFeatureSettings = "tnum",
-                        ),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                         maxLines = 1,
                     )
                     if (recording.channelCount >= 2) {
-                        Text(
-                            text = "ST",
-                            style = VoicePadTabularStyles.monoBadge.copy(fontSize = 10.sp),
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
+                        ExpressiveTonalPill(
+                            text = "Stereo",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
                     }
-                    Text(
+                    ExpressiveTonalPill(
                         text = WhisperLanguages.badgeFor(recording.languageCode),
-                        style = VoicePadTabularStyles.monoBadge.copy(fontSize = 10.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (recording.task == UserPreferencesRepository.TASK_TRANSLATE) {
-                        Text(
-                            text = "→EN",
-                            style = VoicePadTabularStyles.monoBadge.copy(fontSize = 10.sp),
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
+                        ExpressiveTonalPill(
+                            text = "→ EN",
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                     }
                     if (showGroupChip && assignedGroup != null) {
@@ -1198,7 +1247,7 @@ private fun RecordingGroupCard(
 }
 
 @Composable
-private fun SelectionActionDock(
+private fun SelectionFloatingToolbar(
     selectedCount: Int,
     onRename: () -> Unit,
     onGroup: () -> Unit,
@@ -1206,68 +1255,37 @@ private fun SelectionActionDock(
     onDelete: () -> Unit,
 ) {
     val canRename = selectedCount == 1
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
-    ) {
-        Row(
-            modifier = Modifier
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 6.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            TextButton(
+    HorizontalFloatingToolbar(
+        expanded = true,
+        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+        content = {
+            IconButton(
                 onClick = onRename,
                 enabled = canRename,
-                shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier.size(48.dp),
             ) {
-                Icon(Icons.Rounded.Edit, null, modifier = Modifier.size(17.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(text = "Rename", maxLines = 1)
+                Icon(Icons.Rounded.Edit, contentDescription = "Rename")
             }
-            TextButton(
+            IconButton(
                 onClick = onGroup,
-                shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier.size(48.dp),
             ) {
-                Icon(Icons.Rounded.FolderOpen, null, modifier = Modifier.size(17.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(text = "Group", maxLines = 1)
+                Icon(Icons.Rounded.FolderOpen, contentDescription = "Move to group")
             }
-            TextButton(
+            IconButton(
                 onClick = onShare,
-                shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier.size(48.dp),
             ) {
-                Icon(Icons.Rounded.Share, null, modifier = Modifier.size(17.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(text = "Share", maxLines = 1)
+                Icon(Icons.Rounded.Share, contentDescription = "Share")
             }
-            TextButton(
+            IconButton(
                 onClick = onDelete,
-                shape = CircleShape,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                modifier = Modifier.size(48.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(17.dp),
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = "Delete",
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 1,
-                )
+                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete")
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -1276,6 +1294,7 @@ private fun RenameRecordingDialog(
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val haptics = rememberVoicePadHaptics()
     var title by rememberSaveable(initialTitle) { mutableStateOf(initialTitle) }
     val trimmed = title.trim()
     val focusRequester = remember { FocusRequester() }
@@ -1310,6 +1329,7 @@ private fun RenameRecordingDialog(
                 keyboardActions = KeyboardActions(
                     onDone = {
                         if (trimmed.isNotEmpty()) {
+                            haptics.primaryAction()
                             onConfirm(trimmed)
                         }
                     },
@@ -1317,8 +1337,8 @@ private fun RenameRecordingDialog(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = MaterialTheme.colorScheme.primary,
                     unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f),
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f),
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1327,9 +1347,13 @@ private fun RenameRecordingDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(trimmed) },
+                onClick = {
+                    haptics.primaryAction()
+                    onConfirm(trimmed)
+                },
                 enabled = trimmed.isNotEmpty(),
                 shape = CircleShape,
+                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
             ) {
                 Text(text = "Save")
             }
@@ -1362,18 +1386,17 @@ private fun InlineSearchPill(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .height(42.dp)
-            .padding(end = 4.dp),
+            .height(48.dp)
+            .padding(end = 6.dp),
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 16.dp, end = 6.dp),
+                .padding(start = 18.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -1409,7 +1432,7 @@ private fun InlineSearchPill(
             if (query.isNotEmpty()) {
                 IconButton(
                     onClick = onClear,
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
@@ -1434,16 +1457,15 @@ private fun LibraryNoticeBanner(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -1451,7 +1473,7 @@ private fun LibraryNoticeBanner(
                 imageVector = icon,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(20.dp),
             )
             Text(
                 text = message,
@@ -1464,13 +1486,13 @@ private fun LibraryNoticeBanner(
             }
             IconButton(
                 onClick = onDismiss,
-                modifier = Modifier.size(28.dp),
+                modifier = Modifier.size(48.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Dismiss",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
@@ -1485,7 +1507,7 @@ private fun LibraryErrorBanner(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.errorContainer,
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
@@ -1493,7 +1515,7 @@ private fun LibraryErrorBanner(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -1504,13 +1526,13 @@ private fun LibraryErrorBanner(
             )
             IconButton(
                 onClick = onDismiss,
-                modifier = Modifier.size(28.dp),
+                modifier = Modifier.size(48.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Dismiss error",
                     tint = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
@@ -1539,26 +1561,23 @@ private fun LibraryEmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Surface(
-            modifier = Modifier.size(72.dp),
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            shadowElevation = 0.dp,
-            tonalElevation = 0.dp,
+        Box(
+            modifier = Modifier
+                .size(88.dp)
+                .clip(MaterialShapes.Cookie7Sided.toShape())
+                .background(MaterialTheme.colorScheme.secondaryContainer),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = when {
-                        isSearchResult -> Icons.Rounded.SearchOff
-                        isGroupEmpty -> Icons.Rounded.FolderOpen
-                        else -> Icons.Rounded.GraphicEq
-                    },
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(30.dp),
-                )
-            }
+            Icon(
+                imageVector = when {
+                    isSearchResult -> Icons.Rounded.SearchOff
+                    isGroupEmpty -> Icons.Rounded.FolderOpen
+                    else -> Icons.Rounded.GraphicEq
+                },
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(34.dp),
+            )
         }
         Spacer(modifier = Modifier.height(20.dp))
         Text(
@@ -1584,19 +1603,14 @@ private fun LibraryEmptyState(
         )
         if (isSearchResult || isGroupEmpty) {
             Spacer(modifier = Modifier.height(20.dp))
-            Surface(
+            FilledTonalButton(
                 onClick = onClearAction,
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shadowElevation = 0.dp,
-                tonalElevation = 0.dp,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
                 Text(
                     text = if (isSearchResult) "Clear search" else "Show all",
                     style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
                 )
             }
         }

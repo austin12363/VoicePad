@@ -11,6 +11,7 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -50,7 +51,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.voicepad.app.ui.components.ExpressiveStepIndicator
-import com.voicepad.app.ui.theme.VoicePadTabularStyles
+import com.voicepad.app.ui.components.rememberVoicePadHaptics
+import com.voicepad.app.ui.theme.LocalReducedMotion
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -61,6 +63,8 @@ fun OnboardingScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val haptics = rememberVoicePadHaptics()
+    val reducedMotion = LocalReducedMotion.current
     val activity = remember(context) { context.findActivity() }
     var hasRequestedMic by rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     var backProgress by remember { mutableFloatStateOf(0f) }
@@ -104,7 +108,7 @@ fun OnboardingScreen(
     PredictiveBackHandler(enabled = uiState.currentStep > OnboardingViewModel.FIRST_STEP) { events ->
         try {
             events.collect { event ->
-                backProgress = event.progress
+                backProgress = if (reducedMotion) 0f else event.progress
             }
             backProgress = 0f
             viewModel.goBack()
@@ -134,7 +138,10 @@ fun OnboardingScreen(
             OnboardingHeader(
                 currentStep = uiState.currentStep,
                 totalSteps = OnboardingViewModel.TOTAL_STEPS,
-                onBack = viewModel::goBack,
+                onBack = {
+                    haptics.tap()
+                    viewModel.goBack()
+                },
             )
 
             AnimatedContent(
@@ -143,11 +150,15 @@ fun OnboardingScreen(
                     .weight(1f)
                     .fillMaxWidth(),
                 transitionSpec = {
-                    val forward = uiState.movingForward
-                    val enterOffset: (Int) -> Int = { width -> if (forward) width / 4 else -width / 4 }
-                    val exitOffset: (Int) -> Int = { width -> if (forward) -width / 5 else width / 5 }
-                    (slideInHorizontally(spatialSpec, enterOffset) + fadeIn(effectsSpec)) togetherWith
-                        (slideOutHorizontally(spatialSpec, exitOffset) + fadeOut(effectsSpec))
+                    if (reducedMotion) {
+                        fadeIn(snap()) togetherWith fadeOut(snap())
+                    } else {
+                        val forward = uiState.movingForward
+                        val enterOffset: (Int) -> Int = { width -> if (forward) width / 4 else -width / 4 }
+                        val exitOffset: (Int) -> Int = { width -> if (forward) -width / 5 else width / 5 }
+                        (slideInHorizontally(spatialSpec, enterOffset) + fadeIn(effectsSpec)) togetherWith
+                            (slideOutHorizontally(spatialSpec, exitOffset) + fadeOut(effectsSpec))
+                    }
                 },
                 label = "onboarding_step_transition",
             ) { step ->
@@ -225,14 +236,14 @@ private fun OnboardingHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (currentStep > 0) {
             IconButton(
                 onClick = onBack,
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(48.dp),
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -241,7 +252,7 @@ private fun OnboardingHeader(
                 )
             }
         } else {
-            Spacer(modifier = Modifier.size(40.dp))
+            Spacer(modifier = Modifier.size(48.dp))
         }
 
         ExpressiveStepIndicator(
@@ -251,11 +262,11 @@ private fun OnboardingHeader(
         )
 
         Text(
-            text = "STEP ${currentStep + 1} / $totalSteps",
-            style = VoicePadTabularStyles.monoBadge,
+            text = "Step ${currentStep + 1} of $totalSteps",
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
-            modifier = Modifier.padding(end = 8.dp),
+            modifier = Modifier.padding(end = 10.dp),
         )
     }
 }

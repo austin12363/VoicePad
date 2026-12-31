@@ -1,7 +1,6 @@
 package com.voicepad.app.model
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
@@ -20,6 +19,7 @@ import androidx.work.workDataOf
 import com.voicepad.app.BuildConfig
 import com.voicepad.app.R
 import com.voicepad.app.speech.SpeechRuntimeDependencies
+import com.voicepad.app.util.VoicePadNotifications
 import com.voicepad.app.util.formatMbProgress
 import java.io.File
 import java.io.FileOutputStream
@@ -57,7 +57,7 @@ class ModelDownloadWorker(
         val forceRedownload = inputData.getBoolean(KEY_FORCE_REDOWNLOAD, false)
         val variant = WhisperModelVariant.fromName(inputData.getString(KEY_MODEL_VARIANT))
 
-        ensureNotificationChannel()
+        VoicePadNotifications.ensureLiveChannels(applicationContext)
         promoteToForeground(
             variant = variant,
             contentText = "Preparing ${variant.shortLabel} model download…",
@@ -424,18 +424,6 @@ class ModelDownloadWorker(
         }
     }
 
-    private fun ensureNotificationChannel() {
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            applicationContext.getString(R.string.channel_downloads_name),
-            NotificationManager.IMPORTANCE_LOW,
-        ).apply {
-            description = applicationContext.getString(R.string.channel_downloads_description)
-            setShowBadge(false)
-        }
-        notificationManager.createNotificationChannel(channel)
-    }
-
     private suspend fun promoteToForeground(
         variant: WhisperModelVariant,
         contentText: String,
@@ -487,20 +475,41 @@ class ModelDownloadWorker(
             0
         }
         val cancelIntent = WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
-        return NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+        val contentIntent = VoicePadNotifications.createOpenPendingIntent(
+            context = applicationContext,
+            destination = VoicePadNotifications.NotificationDestination.SettingsSpeech,
+            requestCode = REQUEST_CODE_OPEN_SETTINGS,
+        )
+        val builder = NotificationCompat.Builder(
+            applicationContext,
+            VoicePadNotifications.CHANNEL_DOWNLOADS_LIVE,
+        )
+            .setSmallIcon(R.drawable.ic_notif_download)
             .setContentTitle("Downloading ${variant.shortLabel} model")
             .setContentText(contentText)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setProgress(max, current, indeterminate)
+            .setContentIntent(contentIntent)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(0, applicationContext.getString(R.string.notification_cancel), cancelIntent)
-            .build()
+
+        return VoicePadNotifications.applyLiveProgress(
+            builder = builder,
+            progress = current,
+            max = max,
+            indeterminate = indeterminate,
+            shortCriticalText = VoicePadNotifications.formatCriticalPercent(
+                progress = current,
+                max = max,
+                indeterminate = indeterminate,
+                fallbackLabel = "Check",
+            ),
+        ).build()
     }
 
     companion object {
-        const val CHANNEL_ID = "voicepad_downloads"
+        const val CHANNEL_ID = VoicePadNotifications.CHANNEL_DOWNLOADS_LIVE
         const val NOTIFICATION_ID = 2001
+        private const val REQUEST_CODE_OPEN_SETTINGS = 2001
         const val UNIQUE_WORK_NAME = "voicepad_model_download"
         const val KEY_FORCE_REDOWNLOAD = "force_redownload"
         const val KEY_MODEL_VARIANT = "model_variant"

@@ -1,16 +1,15 @@
 package com.voicepad.app.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -37,11 +36,13 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,7 +63,9 @@ import androidx.compose.ui.unit.dp
 import com.voicepad.app.data.db.GroupColorKey
 import com.voicepad.app.data.db.GroupIconKey
 import com.voicepad.app.data.db.RecordingGroupEntity
-import com.voicepad.app.ui.theme.VoicePadTabularStyles
+import com.voicepad.app.ui.theme.LocalIsDarkTheme
+import com.voicepad.app.ui.theme.expressiveCardContainerColor
+import com.voicepad.app.ui.theme.expressiveGroupedShape
 
 fun groupColorFor(colorKey: String?, isDark: Boolean): Color {
     val parsed = GroupColorKey.fromKey(colorKey)
@@ -86,23 +89,23 @@ fun GroupBadgePill(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
 ) {
-    val isDark = MaterialTheme.colorScheme.surface.red < 0.3f && MaterialTheme.colorScheme.surface.green < 0.3f
+    val isDark = LocalIsDarkTheme.current
     val accent = groupColorFor(group.colorKey, isDark)
     val content = @Composable {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(6.dp)
+                    .size(7.dp)
                     .clip(CircleShape)
                     .background(accent),
             )
             Text(
                 text = group.name,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -115,8 +118,7 @@ fun GroupBadgePill(
             onClick = onClick,
             modifier = modifier,
             shape = CircleShape,
-            color = accent.copy(alpha = if (isDark) 0.20f else 0.14f),
-            border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+            color = accent.copy(alpha = if (isDark) 0.24f else 0.16f),
             shadowElevation = 0.dp,
             tonalElevation = 0.dp,
             content = content,
@@ -125,7 +127,7 @@ fun GroupBadgePill(
         Surface(
             modifier = modifier,
             shape = CircleShape,
-            color = accent.copy(alpha = if (isDark) 0.20f else 0.14f),
+            color = accent.copy(alpha = if (isDark) 0.22f else 0.14f),
             shadowElevation = 0.dp,
             tonalElevation = 0.dp,
             content = content,
@@ -143,7 +145,9 @@ fun GroupPickerBottomSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val isDark = MaterialTheme.colorScheme.surface.red < 0.3f && MaterialTheme.colorScheme.surface.green < 0.3f
+    val isDark = LocalIsDarkTheme.current
+    val haptics = rememberVoicePadHaptics()
+    val totalRows = groups.size + 1
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -157,9 +161,9 @@ fun GroupPickerBottomSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp)
+                .padding(bottom = 24.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -171,30 +175,46 @@ fun GroupPickerBottomSheet(
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                TextButton(onClick = onRequestCreateGroup) {
+                TextButton(
+                    onClick = {
+                        haptics.tap()
+                        onRequestCreateGroup()
+                    },
+                ) {
                     Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("New group")
                 }
             }
 
-            // Ungrouped option
-            GroupPickerRow(
-                label = "Ungrouped",
-                icon = Icons.Rounded.FolderOff,
-                accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                selected = currentGroupId == null,
-                onClick = { onSelectGroup(null) },
-            )
-
-            groups.forEach { group ->
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 GroupPickerRow(
-                    label = group.name,
-                    icon = groupIconFor(group.iconKey),
-                    accentColor = groupColorFor(group.colorKey, isDark),
-                    selected = currentGroupId == group.id,
-                    onClick = { onSelectGroup(group.id) },
+                    position = 0,
+                    total = totalRows,
+                    label = "Ungrouped",
+                    icon = Icons.Rounded.FolderOff,
+                    accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    selected = currentGroupId == null,
+                    onClick = {
+                        haptics.tap()
+                        onSelectGroup(null)
+                    },
                 )
+
+                groups.forEachIndexed { idx, group ->
+                    GroupPickerRow(
+                        position = idx + 1,
+                        total = totalRows,
+                        label = group.name,
+                        icon = groupIconFor(group.iconKey),
+                        accentColor = groupColorFor(group.colorKey, isDark),
+                        selected = currentGroupId == group.id,
+                        onClick = {
+                            haptics.tap()
+                            onSelectGroup(group.id)
+                        },
+                    )
+                }
             }
 
             if (groups.isEmpty()) {
@@ -202,7 +222,7 @@ fun GroupPickerBottomSheet(
                     text = "Create groups like Work, Lectures, or Ideas to organize your recordings.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp, start = 4.dp),
+                    modifier = Modifier.padding(top = 4.dp, start = 4.dp),
                 )
             }
         }
@@ -211,6 +231,8 @@ fun GroupPickerBottomSheet(
 
 @Composable
 private fun GroupPickerRow(
+    position: Int,
+    total: Int,
     label: String,
     icon: ImageVector,
     accentColor: Color,
@@ -219,16 +241,12 @@ private fun GroupPickerRow(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
+        shape = expressiveGroupedShape(position = position, total = total),
         color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
         } else {
-            MaterialTheme.colorScheme.surfaceContainerHigh
+            expressiveCardContainerColor()
         },
-        border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-        ),
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
         modifier = Modifier.fillMaxWidth(),
@@ -236,14 +254,15 @@ private fun GroupPickerRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .defaultMinSize(minHeight = 60.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(accentColor.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center,
             ) {
@@ -251,12 +270,12 @@ private fun GroupPickerRow(
                     imageVector = icon,
                     contentDescription = null,
                     tint = accentColor,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
             Text(
                 text = label,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -267,7 +286,7 @@ private fun GroupPickerRow(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = "Selected",
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -281,8 +300,8 @@ fun CreateOrEditGroupDialog(
     onDelete: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
-    val isDark = isSystemInDarkTheme() ||
-        (MaterialTheme.colorScheme.surface.red < 0.3f && MaterialTheme.colorScheme.surface.green < 0.3f)
+    val isDark = LocalIsDarkTheme.current
+    val haptics = rememberVoicePadHaptics()
     var name by remember(initialGroup?.id) { mutableStateOf(initialGroup?.name.orEmpty()) }
     var colorKey by remember(initialGroup?.id) {
         mutableStateOf(initialGroup?.colorKey ?: GroupColorKey.TERRACOTTA.key)
@@ -303,7 +322,7 @@ fun CreateOrEditGroupDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { if (it.length <= 28) name = it },
@@ -311,44 +330,60 @@ fun CreateOrEditGroupDialog(
                     placeholder = { Text("e.g. Work, Lectures, Ideas") },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f),
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f),
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        text = "COLOR",
-                        style = VoicePadTabularStyles.monoBadge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = "Color",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         GroupColorKey.entries.forEach { entry ->
                             val swatch = Color(if (isDark) entry.darkArgb else entry.lightArgb)
                             val isSelected = colorKey == entry.key
                             Box(
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(swatch)
-                                    .then(
-                                        if (isSelected) {
-                                            Modifier.border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                        } else {
-                                            Modifier
-                                        },
-                                    )
-                                    .clickable { colorKey = entry.key },
+                                    .clickable {
+                                        haptics.tap()
+                                        colorKey = entry.key
+                                    },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = entry.label,
-                                        tint = if (isDark) Color.Black else Color.White,
-                                        modifier = Modifier.size(16.dp),
-                                    )
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(swatch)
+                                        .then(
+                                            if (isSelected) {
+                                                Modifier.border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = entry.label,
+                                            tint = if (isDark) Color.Black else Color.White,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -357,9 +392,9 @@ fun CreateOrEditGroupDialog(
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "ICON",
-                        style = VoicePadTabularStyles.monoBadge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = "Icon",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -369,27 +404,26 @@ fun CreateOrEditGroupDialog(
                             val isSelected = iconKey == entry.key
                             val activeAccent = groupColorFor(colorKey, isDark)
                             Surface(
-                                onClick = { iconKey = entry.key },
-                                shape = RoundedCornerShape(12.dp),
+                                onClick = {
+                                    haptics.tap()
+                                    iconKey = entry.key
+                                },
+                                shape = RoundedCornerShape(14.dp),
                                 color = if (isSelected) {
-                                    activeAccent.copy(alpha = 0.22f)
+                                    activeAccent.copy(alpha = 0.24f)
                                 } else {
                                     MaterialTheme.colorScheme.surfaceContainerHigh
                                 },
-                                border = BorderStroke(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) activeAccent else MaterialTheme.colorScheme.outlineVariant,
-                                ),
                                 shadowElevation = 0.dp,
                                 tonalElevation = 0.dp,
-                                modifier = Modifier.size(40.dp),
+                                modifier = Modifier.size(48.dp),
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = groupIconFor(entry.key),
                                         contentDescription = entry.label,
                                         tint = if (isSelected) activeAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp),
+                                        modifier = Modifier.size(22.dp),
                                     )
                                 }
                             }
@@ -401,7 +435,12 @@ fun CreateOrEditGroupDialog(
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (onDelete != null) {
-                    TextButton(onClick = onDelete) {
+                    TextButton(
+                        onClick = {
+                            haptics.reject()
+                            onDelete()
+                        },
+                    ) {
                         Text("Delete", color = MaterialTheme.colorScheme.error)
                     }
                 }
@@ -414,10 +453,14 @@ fun CreateOrEditGroupDialog(
             Button(
                 onClick = {
                     val trimmed = name.trim()
-                    if (trimmed.isNotEmpty()) onConfirm(trimmed, colorKey, iconKey)
+                    if (trimmed.isNotEmpty()) {
+                        haptics.primaryAction()
+                        onConfirm(trimmed, colorKey, iconKey)
+                    }
                 },
                 enabled = name.trim().isNotEmpty(),
                 shape = CircleShape,
+                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
             ) {
                 Text(if (initialGroup == null) "Create" else "Save")
             }
@@ -434,7 +477,8 @@ fun ManageGroupsSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val isDark = MaterialTheme.colorScheme.surface.red < 0.3f && MaterialTheme.colorScheme.surface.green < 0.3f
+    val isDark = LocalIsDarkTheme.current
+    val haptics = rememberVoicePadHaptics()
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingGroup by remember { mutableStateOf<RecordingGroupEntity?>(null) }
 
@@ -465,8 +509,12 @@ fun ManageGroupsSheet(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Button(
-                    onClick = { showCreateDialog = true },
+                    onClick = {
+                        haptics.tap()
+                        showCreateDialog = true
+                    },
                     shape = CircleShape,
+                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                 ) {
                     Icon(Icons.Rounded.Add, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
@@ -482,60 +530,72 @@ fun ManageGroupsSheet(
                     modifier = Modifier.padding(vertical = 12.dp),
                 )
             } else {
-                groups.forEach { group ->
-                    val accent = groupColorFor(group.colorKey, isDark)
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
-                        shadowElevation = 0.dp,
-                        tonalElevation = 0.dp,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    groups.forEachIndexed { idx, group ->
+                        val accent = groupColorFor(group.colorKey, isDark)
+                        Surface(
+                            shape = expressiveGroupedShape(position = idx, total = groups.size),
+                            color = expressiveCardContainerColor(),
+                            shadowElevation = 0.dp,
+                            tonalElevation = 0.dp,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Box(
+                            Row(
                                 modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(accent.copy(alpha = 0.16f)),
-                                contentAlignment = Alignment.Center,
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 60.dp)
+                                    .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Icon(
-                                    imageVector = groupIconFor(group.iconKey),
-                                    contentDescription = null,
-                                    tint = accent,
-                                    modifier = Modifier.size(18.dp),
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(accent.copy(alpha = if (isDark) 0.22f else 0.16f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = groupIconFor(group.iconKey),
+                                        contentDescription = null,
+                                        tint = accent,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                Text(
+                                    text = group.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
                                 )
-                            }
-                            Text(
-                                text = group.name,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(onClick = { editingGroup = group }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Edit,
-                                    contentDescription = "Edit ${group.name}",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(19.dp),
-                                )
-                            }
-                            IconButton(onClick = { onDeleteGroup(group.id) }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Delete ${group.name}",
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(19.dp),
-                                )
+                                IconButton(
+                                    onClick = {
+                                        haptics.tap()
+                                        editingGroup = group
+                                    },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Edit,
+                                        contentDescription = "Edit ${group.name}",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        haptics.reject()
+                                        onDeleteGroup(group.id)
+                                    },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Delete ${group.name}",
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
                             }
                         }
                     }

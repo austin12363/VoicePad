@@ -4,8 +4,8 @@ import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -106,6 +107,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.voicepad.app.audio.AudioCodec
 import com.voicepad.app.data.db.RecordingEntity
@@ -115,7 +117,7 @@ import com.voicepad.app.data.db.TranscriptionStatus
 import com.voicepad.app.model.WhisperLanguages
 import com.voicepad.app.ui.components.BreathingTranscriptionCard
 import com.voicepad.app.ui.components.CreateOrEditGroupDialog
-import com.voicepad.app.ui.components.FileSizePill
+import com.voicepad.app.ui.components.ExpressiveTonalPill
 import com.voicepad.app.ui.components.FloatingPlaybackBar
 import com.voicepad.app.ui.components.GroupBadgePill
 import com.voicepad.app.ui.components.GroupPickerBottomSheet
@@ -123,10 +125,13 @@ import com.voicepad.app.ui.components.LanguageBadge
 import com.voicepad.app.ui.components.LanguageSelectorBottomSheet
 import com.voicepad.app.ui.components.MiniWaveformPreview
 import com.voicepad.app.ui.components.TranscriptionStatusBadge
-import com.voicepad.app.ui.theme.VoicePadTabularStyles
+import com.voicepad.app.ui.components.rememberVoicePadHaptics
+import com.voicepad.app.ui.theme.LocalIsDarkTheme
+import com.voicepad.app.ui.theme.LocalReducedMotion
 import com.voicepad.app.util.ExportUtils
 import com.voicepad.app.util.WordTimingEstimator
 import com.voicepad.app.util.formatDuration
+import com.voicepad.app.util.formatFileSize
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -143,6 +148,7 @@ fun DetailScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val haptics = rememberVoicePadHaptics()
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -187,6 +193,9 @@ fun DetailScreen(
     val assignedGroup = remember(recording?.groupId, uiState.groups) {
         recording?.groupId?.let { id -> uiState.groups.firstOrNull { it.id == id } }
     }
+    val canEditTranscript = recording != null &&
+        recording.status == TranscriptionStatus.COMPLETED &&
+        (uiState.segments.isNotEmpty() || recording.fullTranscript.isNotBlank())
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -204,7 +213,13 @@ fun DetailScreen(
                     )
                 },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(
+                        onClick = {
+                            haptics.tap()
+                            onNavigateBack()
+                        },
+                        modifier = Modifier.size(48.dp),
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                             contentDescription = "Back",
@@ -213,8 +228,37 @@ fun DetailScreen(
                     }
                 },
                 actions = {
+                    if (canEditTranscript) {
+                        IconButton(
+                            onClick = {
+                                haptics.tap()
+                                if (uiState.isEditingTranscript) {
+                                    viewModel.saveEditedTranscript()
+                                } else {
+                                    viewModel.startEditingTranscript()
+                                }
+                            },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.isEditingTranscript) Icons.Rounded.Check else Icons.Rounded.Edit,
+                                contentDescription = if (uiState.isEditingTranscript) "Save transcript" else "Edit transcript",
+                                tint = if (uiState.isEditingTranscript) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                    }
                     if (recording != null) {
-                        IconButton(onClick = { showDeleteDialog = true }) {
+                        IconButton(
+                            onClick = {
+                                haptics.reject()
+                                showDeleteDialog = true
+                            },
+                            modifier = Modifier.size(48.dp),
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.DeleteOutline,
                                 contentDescription = "Delete recording",
@@ -247,7 +291,7 @@ fun DetailScreen(
                         LinearWavyProgressIndicator(
                             modifier = Modifier.width(120.dp),
                             color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.outlineVariant,
+                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                         )
                     }
                 }
@@ -272,9 +316,6 @@ fun DetailScreen(
                         }
                     val isCurrentlyPlaying =
                         isCurrentRecordingLoaded && uiState.playback.isPlaying
-                    val canEditTranscript =
-                        recording.status == TranscriptionStatus.COMPLETED &&
-                            (uiState.segments.isNotEmpty() || recording.fullTranscript.isNotBlank())
                     val hasTranscriptText = recording.fullTranscript.isNotBlank() ||
                         uiState.segments.any { it.text.isNotBlank() }
 
@@ -303,26 +344,42 @@ fun DetailScreen(
                                     onCancel = viewModel::cancelEditingTitle,
                                 )
 
-                                Spacer(modifier = Modifier.height(14.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
 
                                 MetadataRow(
                                     recording = recording,
                                     assignedGroup = assignedGroup,
-                                    onClickGroup = { showGroupSheet = true },
+                                    onClickGroup = {
+                                        haptics.tap()
+                                        showGroupSheet = true
+                                    },
+                                    onClickLanguage = {
+                                        haptics.tap()
+                                        showLanguageSheet = true
+                                    },
                                 )
 
                                 if (uiState.waveformPeaks.isNotEmpty()) {
                                     Spacer(modifier = Modifier.height(18.dp))
-                                    MiniWaveformPreview(
-                                        peaks = uiState.waveformPeaks,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(34.dp),
-                                    )
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(20.dp),
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        shadowElevation = 0.dp,
+                                        tonalElevation = 0.dp,
+                                    ) {
+                                        MiniWaveformPreview(
+                                            peaks = uiState.waveformPeaks,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(44.dp)
+                                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                        )
+                                    }
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(20.dp))
+                            Spacer(modifier = Modifier.height(16.dp))
 
                             val recordingCodec = AudioCodec.fromFilePath(recording.filePath)
                             ActionChipRow(
@@ -332,6 +389,7 @@ fun DetailScreen(
                                 canEdit = canEditTranscript,
                                 isEditing = uiState.isEditingTranscript,
                                 onCopy = {
+                                    haptics.tap()
                                     val copyText = recording.fullTranscript.ifBlank {
                                         uiState.segments
                                             .map { it.text.trim() }
@@ -346,11 +404,13 @@ fun DetailScreen(
                                     viewModel.postMessage("Transcript copied")
                                 },
                                 onExportTxt = {
+                                    haptics.tap()
                                     exportTxtLauncher.launch(
                                         ExportUtils.defaultExportTxtFileName(recording.title),
                                     )
                                 },
                                 onShareAudio = {
+                                    haptics.tap()
                                     ExportUtils.shareAudio(context, recording)
                                         .onFailure { error ->
                                             viewModel.postMessage(
@@ -358,8 +418,12 @@ fun DetailScreen(
                                             )
                                         }
                                 },
-                                onRetranscribe = { showLanguageSheet = true },
+                                onRetranscribe = {
+                                    haptics.tap()
+                                    showLanguageSheet = true
+                                },
                                 onToggleEdit = {
+                                    haptics.tap()
                                     if (uiState.isEditingTranscript) {
                                         viewModel.saveEditedTranscript()
                                     } else {
@@ -369,14 +433,14 @@ fun DetailScreen(
                             )
 
                             Column(modifier = Modifier.padding(horizontal = 24.dp)) {
-                                Spacer(modifier = Modifier.height(20.dp))
+                                Spacer(modifier = Modifier.height(16.dp))
 
                                 HorizontalDivider(
                                     thickness = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                                 )
 
-                                Spacer(modifier = Modifier.height(24.dp))
+                                Spacer(modifier = Modifier.height(22.dp))
 
                                 when (recording.status) {
                                     TranscriptionStatus.QUEUED -> {
@@ -445,7 +509,7 @@ fun DetailScreen(
                         }
                     }
 
-                    // Soft background feathering beneath the floating playback bar.
+                    // Soft background feathering beneath the floating playback bar
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -462,7 +526,7 @@ fun DetailScreen(
                             ),
                     )
 
-                    // Floating playback dock pinned cleanly above navigation bar.
+                    // Floating playback dock pinned cleanly above navigation bar
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
@@ -476,21 +540,17 @@ fun DetailScreen(
                         if (playbackError != null) {
                             Surface(
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.error.copy(alpha = 0.4f),
-                                ),
+                                color = MaterialTheme.colorScheme.errorContainer,
                                 shadowElevation = 0.dp,
                                 tonalElevation = 0.dp,
                             ) {
                                 Text(
                                     text = playbackError,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.error,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                                 )
                             }
                         }
@@ -510,7 +570,6 @@ fun DetailScreen(
                 }
             }
 
-            // Snackbar floats above the playback dock (and above the keyboard when typing).
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier
@@ -534,7 +593,7 @@ fun DetailScreen(
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
             shape = RoundedCornerShape(28.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             tonalElevation = 0.dp,
             title = {
                 Text(
@@ -552,6 +611,7 @@ fun DetailScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
+                        haptics.reject()
                         showDeleteDialog = false
                         viewModel.deleteRecording(onDeleted = onNavigateBack)
                     },
@@ -629,7 +689,7 @@ fun DetailScreen(
         AlertDialog(
             onDismissRequest = { pendingRetranscribe = null },
             shape = RoundedCornerShape(28.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             tonalElevation = 0.dp,
             title = {
                 Text(
@@ -690,7 +750,7 @@ private fun TitleSection(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             OutlinedTextField(
                 value = fieldValue,
@@ -714,13 +774,14 @@ private fun TitleSection(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = MaterialTheme.colorScheme.primary,
                     unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ),
             )
             IconButton(
                 onClick = { onCommit(fieldValue.text) },
                 enabled = fieldValue.text.isNotBlank(),
+                modifier = Modifier.size(48.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Check,
@@ -732,7 +793,10 @@ private fun TitleSection(
                     },
                 )
             }
-            IconButton(onClick = onCancel) {
+            IconButton(
+                onClick = onCancel,
+                modifier = Modifier.size(48.dp),
+            ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Cancel editing title",
@@ -755,14 +819,14 @@ private fun TitleSection(
         ) {
             Text(
                 text = title.ifBlank { "Untitled recording" },
-                style = MaterialTheme.typography.headlineMedium,
+                style = MaterialTheme.typography.headlineMediumEmphasized,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
             Icon(
                 imageVector = Icons.Rounded.Edit,
                 contentDescription = "Edit title",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                 modifier = Modifier
                     .padding(top = 6.dp)
                     .size(18.dp),
@@ -777,163 +841,82 @@ private fun MetadataRow(
     recording: RecordingEntity,
     assignedGroup: RecordingGroupEntity?,
     onClickGroup: () -> Unit,
+    onClickLanguage: () -> Unit,
 ) {
     val context = LocalContext.current
-    val formattedDate = remember(recording.createdAtEpochMs) {
+    val recordingCodec = remember(recording.filePath) {
+        AudioCodec.fromFilePath(recording.filePath)
+    }
+    val summaryLine = remember(recording, recordingCodec, context) {
         val pattern = if (DateFormat.is24HourFormat(context)) {
             "MMM d, yyyy · HH:mm"
         } else {
             "MMM d, yyyy · h:mm a"
         }
-        SimpleDateFormat(pattern, Locale.getDefault()).format(Date(recording.createdAtEpochMs))
+        val dateText = SimpleDateFormat(pattern, Locale.getDefault()).format(Date(recording.createdAtEpochMs))
+        val channelPart = if (recording.channelCount >= 2) " ${recordingCodec.shortLabel} Stereo" else " ${recordingCodec.shortLabel}"
+        "$dateText · ${formatDuration(recording.durationMs)} · ${formatFileSize(recording.fileSizeBytes)} ·$channelPart"
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = formattedDate,
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = "·",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.outline,
-            )
-            Text(
-                text = formatDuration(recording.durationMs),
-                style = VoicePadTabularStyles.scrubberTime,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            text = summaryLine,
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
+        // Interactive-only borderless tonal pills
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            val recordingCodec = remember(recording.filePath) {
-                AudioCodec.fromFilePath(recording.filePath)
-            }
-            FileSizePill(bytes = recording.fileSizeBytes)
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shadowElevation = 0.dp,
-                tonalElevation = 0.dp,
-            ) {
-                Text(
-                    text = ".${recordingCodec.fileExtension.uppercase(Locale.ROOT)}",
-                    style = VoicePadTabularStyles.monoBadge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                )
-            }
-            if (recording.channelCount >= 2) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp,
-                ) {
-                    Text(
-                        text = "STEREO",
-                        style = VoicePadTabularStyles.monoBadge,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
-            }
-            LanguageBadge(languageCode = recording.languageCode)
             if (assignedGroup != null) {
                 GroupBadgePill(
                     group = assignedGroup,
                     onClick = onClickGroup,
                 )
             } else {
-                Surface(
+                ExpressiveTonalPill(
+                    text = "Add group",
+                    icon = Icons.Rounded.FolderOpen,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     onClick = onClickGroup,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FolderOpen,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(12.dp),
-                        )
-                        Text(
-                            text = "+ Group",
-                            style = VoicePadTabularStyles.monoBadge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    }
-                }
+                )
             }
+
+            Surface(
+                onClick = onClickLanguage,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                LanguageBadge(languageCode = recording.languageCode)
+            }
+
             if (recording.task.equals("translate", ignoreCase = true)) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Translate,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(12.dp),
-                        )
-                        Text(
-                            text = "Translate",
-                            style = VoicePadTabularStyles.monoBadge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                        )
-                    }
-                }
+                ExpressiveTonalPill(
+                    text = "Translated",
+                    icon = Icons.Rounded.Translate,
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
             }
-            TranscriptionStatusBadge(
-                status = recording.status,
-                progressChunk = recording.progressChunk,
-                totalChunks = recording.totalChunks,
-            )
+
+            if (recording.status != TranscriptionStatus.COMPLETED) {
+                TranscriptionStatusBadge(
+                    status = recording.status,
+                    progressChunk = recording.progressChunk,
+                    totalChunks = recording.totalChunks,
+                )
+            }
+
             if (recording.isTranscriptEdited) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp,
-                ) {
-                    Text(
-                        text = "Edited",
-                        style = VoicePadTabularStyles.monoBadge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
+                ExpressiveTonalPill(
+                    text = "Edited",
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -1007,44 +990,46 @@ private fun ActionPill(
 ) {
     val containerColor = when {
         highlighted -> MaterialTheme.colorScheme.primaryContainer
-        else -> MaterialTheme.colorScheme.surfaceContainerLow
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
     val contentColor = when {
         !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
         highlighted -> MaterialTheme.colorScheme.onPrimaryContainer
         else -> MaterialTheme.colorScheme.onSurface
     }
-    val borderColor = when {
-        highlighted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-        else -> MaterialTheme.colorScheme.outlineVariant
-    }
 
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = CircleShape,
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(CircleShape),
+        contentAlignment = Alignment.Center,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        Surface(
+            onClick = onClick,
+            enabled = enabled,
+            shape = CircleShape,
+            color = containerColor,
+            shadowElevation = 0.dp,
+            tonalElevation = 0.dp,
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = contentColor,
-                maxLines = 1,
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(17.dp),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = contentColor,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -1054,11 +1039,11 @@ private fun FailedStatusCard(
     errorMessage: String?,
     onRetry: () -> Unit,
 ) {
+    val haptics = rememberVoicePadHaptics()
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
     ) {
@@ -1079,7 +1064,7 @@ private fun FailedStatusCard(
                 Text(
                     text = "Transcription failed",
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.error,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
                 )
             }
 
@@ -1087,19 +1072,22 @@ private fun FailedStatusCard(
                 text = errorMessage?.takeIf { it.isNotBlank() }
                     ?: "Something went wrong while transcribing this recording.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f),
             )
 
             Spacer(modifier = Modifier.height(2.dp))
 
             Button(
-                onClick = onRetry,
+                onClick = {
+                    haptics.primaryAction()
+                    onRetry()
+                },
                 shape = CircleShape,
                 elevation = ButtonDefaults.buttonElevation(
                     defaultElevation = 0.dp,
                     pressedElevation = 0.dp,
                 ),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Refresh,
@@ -1108,7 +1096,7 @@ private fun FailedStatusCard(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Retry Transcription",
+                    text = "Retry transcription",
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
@@ -1128,6 +1116,10 @@ private fun TranscriptReaderSection(
     onRetranscribe: () -> Unit,
     onRenameSpeaker: (String) -> Unit = {},
 ) {
+    val haptics = rememberVoicePadHaptics()
+    val reducedMotion = LocalReducedMotion.current
+    val isDark = LocalIsDarkTheme.current
+
     val displaySegments = remember(segments, fullTranscript, durationMs) {
         when {
             segments.isNotEmpty() -> segments
@@ -1157,7 +1149,7 @@ private fun TranscriptReaderSection(
             )
             Text(
                 text = "If this clip contains quiet or mixed-language speech, try re-transcribing with a specific language.",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(modifier = Modifier.height(4.dp))
@@ -1205,17 +1197,24 @@ private fun TranscriptReaderSection(
         if (!isPlaying || activeIndex < 0 || scrollState.isScrollInProgress) return@LaunchedEffect
         val segOffset = segmentOffsets[activeIndex] ?: return@LaunchedEffect
         val targetScroll = (sectionTopY + segOffset - scrollAnchorPx).coerceAtLeast(0)
-        scrollState.animateScrollTo(targetScroll, animationSpec = tween(durationMillis = 320))
+        if (reducedMotion) {
+            scrollState.scrollTo(targetScroll)
+        } else {
+            scrollState.animateScrollTo(targetScroll, animationSpec = tween(durationMillis = 320))
+        }
     }
 
     val primaryColor = MaterialTheme.colorScheme.primary
     val primaryContainerColor = MaterialTheme.colorScheme.primaryContainer
     val onPrimaryContainerColor = MaterialTheme.colorScheme.onPrimaryContainer
     val onSurfaceColor = MaterialTheme.colorScheme.onSurface
-    val upcomingWordColor = onSurfaceColor.copy(alpha = 0.52f)
+    val upcomingWordColor = onSurfaceColor.copy(alpha = 0.50f)
     val upcomingSegmentColor = onSurfaceColor.copy(alpha = 0.72f)
     val touchSlop = LocalViewConfiguration.current.touchSlop
-    val isDark = MaterialTheme.colorScheme.surface.red < 0.3f && MaterialTheme.colorScheme.surface.green < 0.3f
+    val readerBodyStyle = MaterialTheme.typography.bodyLarge.copy(
+        fontSize = 17.sp,
+        lineHeight = 27.sp,
+    )
 
     Column(
         modifier = Modifier
@@ -1223,7 +1222,7 @@ private fun TranscriptReaderSection(
             .onGloballyPositioned { coords ->
                 sectionTopY = coords.positionInParent().y.toInt()
             },
-        verticalArrangement = Arrangement.spacedBy(24.dp),
+        verticalArrangement = Arrangement.spacedBy(26.dp),
     ) {
         displaySegments.forEachIndexed { index, segment ->
             val isActive = index == activeIndex
@@ -1246,9 +1245,9 @@ private fun TranscriptReaderSection(
                 targetValue = if (isActive) {
                     MaterialTheme.colorScheme.primaryContainer
                 } else {
-                    MaterialTheme.colorScheme.surfaceContainerLow
+                    MaterialTheme.colorScheme.surfaceContainerHigh
                 },
-                animationSpec = tween(durationMillis = 180),
+                animationSpec = if (reducedMotion) snap() else tween(durationMillis = 180),
                 label = "segment_pill_fill",
             )
             val pillText by animateColorAsState(
@@ -1257,21 +1256,12 @@ private fun TranscriptReaderSection(
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
-                animationSpec = tween(durationMillis = 180),
+                animationSpec = if (reducedMotion) snap() else tween(durationMillis = 180),
                 label = "segment_pill_text",
-            )
-            val pillBorder by animateColorAsState(
-                targetValue = if (isActive) {
-                    MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant
-                },
-                animationSpec = tween(durationMillis = 180),
-                label = "segment_pill_border",
             )
             val accentBarColor by animateColorAsState(
                 targetValue = if (isActive) primaryColor else Color.Transparent,
-                animationSpec = tween(durationMillis = 200),
+                animationSpec = if (reducedMotion) snap() else tween(durationMillis = 200),
                 label = "segment_accent_bar",
             )
 
@@ -1323,13 +1313,13 @@ private fun TranscriptReaderSection(
             ) {
                 Box(
                     modifier = Modifier
-                        .padding(top = 4.dp, bottom = 2.dp)
+                        .padding(top = 6.dp, bottom = 2.dp)
                         .width(3.dp)
                         .height(22.dp)
                         .clip(CircleShape)
                         .background(accentBarColor),
                 )
-                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.width(12.dp))
 
                 Column(
                     modifier = Modifier.weight(1f),
@@ -1343,15 +1333,17 @@ private fun TranscriptReaderSection(
                             val speakerIdx = speakerOrder[currentSpeaker] ?: 0
                             val speakerAccent = speakerAccentColor(speakerIdx, isDark)
                             Surface(
-                                onClick = { onRenameSpeaker(currentSpeaker) },
+                                onClick = {
+                                    haptics.tap()
+                                    onRenameSpeaker(currentSpeaker)
+                                },
                                 shape = CircleShape,
-                                color = speakerAccent.copy(alpha = if (isDark) 0.22f else 0.14f),
-                                border = BorderStroke(1.dp, speakerAccent.copy(alpha = 0.36f)),
+                                color = speakerAccent.copy(alpha = if (isDark) 0.24f else 0.16f),
                                 shadowElevation = 0.dp,
                                 tonalElevation = 0.dp,
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
@@ -1359,11 +1351,11 @@ private fun TranscriptReaderSection(
                                         imageVector = Icons.Rounded.RecordVoiceOver,
                                         contentDescription = "Rename $currentSpeaker",
                                         tint = speakerAccent,
-                                        modifier = Modifier.size(12.dp),
+                                        modifier = Modifier.size(13.dp),
                                     )
                                     Text(
                                         text = currentSpeaker,
-                                        style = VoicePadTabularStyles.monoBadge,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                     )
@@ -1372,59 +1364,47 @@ private fun TranscriptReaderSection(
                         }
 
                         Surface(
-                            onClick = { onSeekTo(segment.startMs) },
+                            onClick = {
+                                haptics.tap()
+                                onSeekTo(segment.startMs)
+                            },
                             shape = CircleShape,
                             color = pillFill,
-                            border = BorderStroke(1.dp, pillBorder),
                             shadowElevation = 0.dp,
                             tonalElevation = 0.dp,
                         ) {
                             Text(
                                 text = formatDuration(segment.startMs),
-                                style = VoicePadTabularStyles.monoBadge,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum",
+                                ),
                                 color = pillText,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
 
                         if (segment.languageCode.isNotBlank()) {
-                            Surface(
-                                shape = CircleShape,
-                                color = if (isActive) {
+                            ExpressiveTonalPill(
+                                text = WhisperLanguages.badgeFor(segment.languageCode),
+                                containerColor = if (isActive) {
                                     MaterialTheme.colorScheme.secondaryContainer
                                 } else {
-                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
                                 },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isActive) {
-                                        MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
-                                    } else {
-                                        MaterialTheme.colorScheme.outlineVariant
-                                    },
-                                ),
-                                shadowElevation = 0.dp,
-                                tonalElevation = 0.dp,
-                            ) {
-                                Text(
-                                    text = WhisperLanguages.badgeFor(segment.languageCode),
-                                    style = VoicePadTabularStyles.monoBadge,
-                                    color = if (isActive) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                )
-                            }
+                                contentColor = if (isActive) {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
                         }
                     }
 
                     SelectionContainer {
                         Text(
                             text = annotatedText,
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = readerBodyStyle,
                             color = onSurfaceColor,
                             onTextLayout = { layout -> textLayoutResult = layout },
                             modifier = Modifier
@@ -1443,6 +1423,7 @@ private fun TranscriptReaderSection(
                                                 kotlin.math.abs(it.startIndex - charOffset)
                                             }
                                             if (matchedWord != null) {
+                                                haptics.tap()
                                                 onSeekTo(matchedWord.startMs)
                                             }
                                         }
@@ -1483,6 +1464,7 @@ private fun RenameSpeakerDialog(
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val haptics = rememberVoicePadHaptics()
     var input by remember(currentLabel) {
         mutableStateOf(
             TextFieldValue(
@@ -1517,7 +1499,10 @@ private fun RenameSpeakerDialog(
                 ),
                 keyboardActions = KeyboardActions(
                     onDone = {
-                        if (trimmed.isNotEmpty()) onConfirm(trimmed)
+                        if (trimmed.isNotEmpty()) {
+                            haptics.primaryAction()
+                            onConfirm(trimmed)
+                        }
                     },
                 ),
                 modifier = Modifier.fillMaxWidth(),
@@ -1525,9 +1510,15 @@ private fun RenameSpeakerDialog(
         },
         confirmButton = {
             Button(
-                onClick = { if (trimmed.isNotEmpty()) onConfirm(trimmed) },
+                onClick = {
+                    if (trimmed.isNotEmpty()) {
+                        haptics.primaryAction()
+                        onConfirm(trimmed)
+                    }
+                },
                 enabled = trimmed.isNotEmpty(),
                 shape = CircleShape,
+                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
             ) {
                 Text(text = "Save")
             }
@@ -1548,6 +1539,7 @@ private fun TranscriptEditorSection(
     onSave: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val haptics = rememberVoicePadHaptics()
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -1559,7 +1551,7 @@ private fun TranscriptEditorSection(
         ) {
             Text(
                 text = "Tap any paragraph to adjust text.",
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
@@ -1571,16 +1563,19 @@ private fun TranscriptEditorSection(
                     Text(text = "Cancel")
                 }
                 Button(
-                    onClick = onSave,
+                    onClick = {
+                        haptics.primaryAction()
+                        onSave()
+                    },
                     shape = CircleShape,
                     elevation = ButtonDefaults.buttonElevation(
                         defaultElevation = 0.dp,
                         pressedElevation = 0.dp,
                     ),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
                     Text(
-                        text = "Save Changes",
+                        text = "Save changes",
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -1593,37 +1588,30 @@ private fun TranscriptEditorSection(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp,
-                ) {
-                    Text(
-                        text = formatDuration(segment.startMs),
-                        style = VoicePadTabularStyles.monoBadge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    )
-                }
+                ExpressiveTonalPill(
+                    text = formatDuration(segment.startMs),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
 
                 OutlinedTextField(
                     value = textValue,
                     onValueChange = { onTextChange(index, it) },
                     modifier = Modifier.fillMaxWidth(),
                     textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 17.sp,
+                        lineHeight = 27.sp,
                         color = MaterialTheme.colorScheme.onSurface,
                     ),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
                     ),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = MaterialTheme.colorScheme.primary,
                         unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     ),
                 )
             }
@@ -1641,16 +1629,19 @@ private fun TranscriptEditorSection(
             }
             Spacer(modifier = Modifier.width(8.dp))
             Button(
-                onClick = onSave,
+                onClick = {
+                    haptics.primaryAction()
+                    onSave()
+                },
                 shape = CircleShape,
                 elevation = ButtonDefaults.buttonElevation(
                     defaultElevation = 0.dp,
                     pressedElevation = 0.dp,
                 ),
-                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
                 Text(
-                    text = "Save Changes",
+                    text = "Save changes",
                     style = MaterialTheme.typography.labelLarge,
                 )
             }
@@ -1687,7 +1678,7 @@ private fun NotFoundState(
                 defaultElevation = 0.dp,
                 pressedElevation = 0.dp,
             ),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
         ) {
             Text(
                 text = "Go back",

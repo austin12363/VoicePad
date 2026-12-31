@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.unit.dp
+import com.voicepad.app.ui.theme.LocalReducedMotion
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.roundToInt
@@ -35,12 +36,26 @@ fun LiveWaveformVisualizer(
     val safeBarCount = barCount.coerceAtLeast(1)
     val latestBars by rememberUpdatedState(bars)
     val latestRecording by rememberUpdatedState(isRecording)
+    val reducedMotion = LocalReducedMotion.current
 
     val displayedBars = remember(safeBarCount) { FloatArray(safeBarCount) { IDLE_BAR_LEVEL } }
     var frameTick by remember { mutableLongStateOf(0L) }
 
-    // Re-run whenever new samples arrive or recording state flips; settles cleanly to 0 Hz when idle.
-    LaunchedEffect(safeBarCount, bars, isRecording) {
+    LaunchedEffect(safeBarCount, bars, isRecording, reducedMotion) {
+        if (reducedMotion) {
+            val source = latestBars
+            for (i in 0 until safeBarCount) {
+                val srcIndex = source.size - safeBarCount + i
+                displayedBars[i] = if (srcIndex in source.indices) {
+                    source[srcIndex].coerceIn(MIN_BAR_LEVEL, 1f)
+                } else {
+                    IDLE_BAR_LEVEL
+                }
+            }
+            frameTick = frameTick + 1L
+            return@LaunchedEffect
+        }
+
         var lastNanos = 0L
         while (true) {
             val stillMoving = withFrameNanos { nanos ->
@@ -82,15 +97,14 @@ fun LiveWaveformVisualizer(
     }
 
     val activeColor = MaterialTheme.colorScheme.primary
-    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-    val axisColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+    val inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.36f)
+    val axisColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
 
     Canvas(
         modifier = modifier
             .fillMaxWidth()
             .height(140.dp),
     ) {
-        // Subscribe solely inside the draw scope so frame ticks never trigger recomposition.
         @Suppress("UNUSED_EXPRESSION")
         frameTick
 
@@ -100,10 +114,9 @@ fun LiveWaveformVisualizer(
 
         val centerY = height / 2f
         val axisStroke = 1.dp.toPx()
-        val playheadOffset = if (isRecording) 8.dp.toPx() else 0f
+        val playheadOffset = if (isRecording) 10.dp.toPx() else 0f
         val drawableWidth = (width - playheadOffset).coerceAtLeast(1f)
 
-        // Subtle horizontal center reference hairline.
         drawLine(
             color = axisColor,
             start = Offset(0f, centerY),
@@ -112,7 +125,7 @@ fun LiveWaveformVisualizer(
         )
 
         val step = drawableWidth / safeBarCount
-        val strokeWidth = (step * 0.56f).coerceIn(2.dp.toPx(), 4.5.dp.toPx())
+        val strokeWidth = (step * 0.54f).coerceIn(2.5.dp.toPx(), 4.5.dp.toPx())
         val minHalfHeight = 2.dp.toPx()
         val maxHalfHeight = (height / 2f) - 10.dp.toPx()
 
@@ -123,9 +136,8 @@ fun LiveWaveformVisualizer(
                 .coerceAtLeast(minHalfHeight)
 
             val barColor = if (isRecording) {
-                // Slight natural fade toward the trailing left edge like scrolling audio tape.
                 val progress = if (safeBarCount > 1) i.toFloat() / (safeBarCount - 1) else 1f
-                val alpha = 0.42f + 0.58f * progress
+                val alpha = 0.38f + 0.62f * progress
                 activeColor.copy(alpha = alpha)
             } else {
                 inactiveColor
@@ -140,14 +152,13 @@ fun LiveWaveformVisualizer(
             )
         }
 
-        // Tactile right-edge playhead hairline during active recording.
         if (isRecording) {
-            val headX = drawableWidth + 2.dp.toPx()
+            val headX = drawableWidth + 3.dp.toPx()
             drawLine(
-                color = activeColor.copy(alpha = 0.55f),
-                start = Offset(headX, 6.dp.toPx()),
-                end = Offset(headX, height - 6.dp.toPx()),
-                strokeWidth = 1.5.dp.toPx(),
+                color = activeColor.copy(alpha = 0.72f),
+                start = Offset(headX, 8.dp.toPx()),
+                end = Offset(headX, height - 8.dp.toPx()),
+                strokeWidth = 2.dp.toPx(),
                 cap = StrokeCap.Round,
             )
         }
@@ -155,27 +166,27 @@ fun LiveWaveformVisualizer(
 }
 
 /**
- * Compact static waveform thumbnail for library rows and recording detail headers.
+ * Compact static waveform thumbnail for recording detail headers.
  */
 @Composable
 fun MiniWaveformPreview(
     peaks: List<Float>,
     modifier: Modifier = Modifier,
 ) {
-    val barColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.52f)
-    val emptyColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+    val barColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.62f)
+    val emptyColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f)
 
     Canvas(modifier = modifier) {
         val width = size.width
         val height = size.height
         if (width <= 0f || height <= 0f) return@Canvas
 
-        val barCount = ((width / 5.dp.toPx()).roundToInt()).coerceIn(12, 48)
+        val barCount = ((width / 5.dp.toPx()).roundToInt()).coerceIn(14, 56)
         val step = width / barCount
-        val strokeWidth = (step * 0.48f).coerceIn(1.5.dp.toPx(), 3.dp.toPx())
+        val strokeWidth = (step * 0.50f).coerceIn(2.dp.toPx(), 3.2.dp.toPx())
         val centerY = height / 2f
-        val minHalf = 1.5.dp.toPx()
-        val maxHalf = (height / 2f - 1.dp.toPx()).coerceAtLeast(minHalf)
+        val minHalf = 2.dp.toPx()
+        val maxHalf = (height / 2f - 2.dp.toPx()).coerceAtLeast(minHalf)
 
         for (i in 0 until barCount) {
             val sample = if (peaks.isEmpty()) {

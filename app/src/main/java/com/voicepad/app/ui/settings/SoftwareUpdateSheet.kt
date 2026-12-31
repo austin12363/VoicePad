@@ -3,7 +3,6 @@ package com.voicepad.app.ui.settings
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -30,11 +29,11 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,11 +42,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.voicepad.app.ui.components.ExpressiveTonalPill
+import com.voicepad.app.ui.components.rememberVoicePadHaptics
+import com.voicepad.app.ui.theme.expressiveCardContainerColor
+import com.voicepad.app.ui.theme.expressiveGroupedShape
 import com.voicepad.app.update.ReleaseInfo
 import com.voicepad.app.update.SemverComparator
 import com.voicepad.app.update.UpdateUiState
@@ -68,10 +70,11 @@ internal fun UpdateDownloadCard(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val haptics = rememberVoicePadHaptics()
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         when (updateState) {
             UpdateUiState.Idle -> {
@@ -80,24 +83,26 @@ internal fun UpdateDownloadCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                         Text(
-                            text = "Software Updates",
-                            style = MaterialTheme.typography.titleSmall,
+                            text = "Software updates",
+                            style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
-                            text = "Installed: v$currentVersion",
-                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            text = "Installed v$currentVersion",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    OutlinedButton(
-                        onClick = onCheckUpdates,
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.tap()
+                            onCheckUpdates()
+                        },
                         shape = CircleShape,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
-                        Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Check")
                     }
@@ -107,7 +112,7 @@ internal fun UpdateDownloadCard(
             UpdateUiState.Checking -> {
                 Text(
                     text = "Checking GitHub Releases…",
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 LinearWavyProgressIndicator(
@@ -125,29 +130,34 @@ internal fun UpdateDownloadCard(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(20.dp),
                         )
                         Column {
                             Text(
                                 text = "You're up to date",
-                                style = MaterialTheme.typography.titleSmall,
+                                style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "v${updateState.currentVersion} is the latest release.",
-                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                text = "v${updateState.currentVersion} is the latest release",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                    TextButton(onClick = onCheckUpdates) {
+                    TextButton(
+                        onClick = {
+                            haptics.tap()
+                            onCheckUpdates()
+                        },
+                    ) {
                         Text("Re-check")
                     }
                 }
@@ -157,24 +167,24 @@ internal fun UpdateDownloadCard(
                 val release = updateState.release
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.SystemUpdate,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                     Text(
                         text = "Update available · ${release.tagName}",
-                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
                 if (release.bodyMarkdown.isNotBlank()) {
                     Text(
                         text = release.bodyMarkdown.lines().take(3).joinToString("\n") { cleanMarkdownLine(it) },
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
@@ -185,11 +195,14 @@ internal fun UpdateDownloadCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Button(
-                        onClick = { onDownloadUpdate(release) },
+                        onClick = {
+                            haptics.primaryAction()
+                            onDownloadUpdate(release)
+                        },
                         shape = CircleShape,
                         elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                     ) {
-                        Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         val sizeSuffix = if (release.apkSizeBytes > 0L) {
                             " (${formatFileSize(release.apkSizeBytes)})"
@@ -199,7 +212,7 @@ internal fun UpdateDownloadCard(
                         Text("Download$sizeSuffix")
                     }
                     TextButton(onClick = onOpenChangelogs) {
-                        Text("Notes")
+                        Text("Release notes")
                     }
                 }
             }
@@ -214,12 +227,12 @@ internal fun UpdateDownloadCard(
                 ) {
                     Text(
                         text = "Downloading ${updateState.release.tagName}",
-                        style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
                         text = formatMbProgress(updateState.downloadedBytes, updateState.totalBytes),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -234,7 +247,7 @@ internal fun UpdateDownloadCard(
             is UpdateUiState.Verifying -> {
                 Text(
                     text = "Verifying SHA-256 checksum…",
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 LinearWavyProgressIndicator(
@@ -248,18 +261,18 @@ internal fun UpdateDownloadCard(
                 val needsPermission = !canInstallPackages()
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.InstallMobile,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "${updateState.release.tagName} ready to install",
-                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Text(
@@ -268,13 +281,14 @@ internal fun UpdateDownloadCard(
                             } else {
                                 "Verified locally. Tap Install to update."
                             },
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
                 Button(
                     onClick = {
+                        haptics.primaryAction()
                         if (needsPermission) {
                             val settingsIntent = Intent(
                                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -290,35 +304,37 @@ internal fun UpdateDownloadCard(
                     shape = CircleShape,
                     elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                 ) {
-                    Icon(Icons.Rounded.InstallMobile, null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.InstallMobile, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (needsPermission) "Grant Install Permission" else "Install Update")
+                    Text(if (needsPermission) "Grant install permission" else "Install update")
                 }
             }
 
             is UpdateUiState.Error -> {
                 Row(
                     verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.ErrorOutline,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                     Text(
                         text = updateState.message,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.weight(1f),
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = onCheckUpdates,
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.tap()
+                            onCheckUpdates()
+                        },
                         shape = CircleShape,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
                         Text("Retry")
                     }
@@ -341,6 +357,7 @@ internal fun ChangelogsBottomSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val haptics = rememberVoicePadHaptics()
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -356,16 +373,18 @@ internal fun ChangelogsBottomSheet(
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.History,
@@ -379,7 +398,12 @@ internal fun ChangelogsBottomSheet(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                 }
-                TextButton(onClick = onCheckUpdates) {
+                TextButton(
+                    onClick = {
+                        haptics.tap()
+                        onCheckUpdates()
+                    },
+                ) {
                     Text("Refresh")
                 }
             }
@@ -389,113 +413,112 @@ internal fun ChangelogsBottomSheet(
                     text = "No release notes loaded yet. Tap Refresh to fetch releases from GitHub.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 12.dp),
+                    modifier = Modifier.padding(vertical = 16.dp),
                 )
             } else {
-                releases.forEachIndexed { idx, release ->
-                    val isCurrent = SemverComparator.parse(release.versionName) ==
-                        SemverComparator.parse(currentVersion)
-                    val isNewer = SemverComparator.isNewerVersion(release.versionName, currentVersion)
-                    val formattedLines = remember(release.bodyMarkdown) {
-                        release.bodyMarkdown
-                            .lines()
-                            .map { cleanMarkdownLine(it) }
-                            .filter { it.isNotBlank() }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = BorderStroke(
-                            1.dp,
-                            if (isNewer) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    releases.forEachIndexed { idx, release ->
+                        val isCurrent = SemverComparator.parse(release.versionName) ==
+                            SemverComparator.parse(currentVersion)
+                        val isNewer = SemverComparator.isNewerVersion(release.versionName, currentVersion)
+                        val formattedLines = remember(release.bodyMarkdown) {
+                            release.bodyMarkdown
+                                .lines()
+                                .map { cleanMarkdownLine(it) }
+                                .filter { it.isNotBlank() }
+                        }
+                        Surface(
+                            shape = expressiveGroupedShape(position = idx, total = releases.size),
+                            color = if (isNewer) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
                             } else {
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                expressiveCardContainerColor()
                             },
-                        ),
-                        shadowElevation = 0.dp,
-                        tonalElevation = 0.dp,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            shadowElevation = 0.dp,
+                            tonalElevation = 0.dp,
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                                itemVerticalAlignment = Alignment.CenterVertically,
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(
-                                    text = release.title,
-                                    style = MaterialTheme.typography.titleSmall.copy(
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontFeatureSettings = "tnum",
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                if (idx == 0 && !release.isPreRelease) {
-                                    SmallVersionBadge(
-                                        text = "LATEST",
-                                        container = MaterialTheme.colorScheme.primaryContainer,
-                                        content = MaterialTheme.colorScheme.onPrimaryContainer,
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    itemVerticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = release.title,
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontFeatureSettings = "tnum",
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
                                     )
-                                }
-                                if (isCurrent) {
-                                    SmallVersionBadge(
-                                        text = "INSTALLED",
-                                        container = MaterialTheme.colorScheme.secondaryContainer,
-                                        content = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    )
-                                }
-                                if (release.isPreRelease) {
-                                    SmallVersionBadge(
-                                        text = "PRE-RELEASE",
-                                        container = MaterialTheme.colorScheme.tertiaryContainer,
-                                        content = MaterialTheme.colorScheme.onTertiaryContainer,
-                                    )
-                                }
-                            }
-
-                            if (release.publishedAt.length >= 10) {
-                                Text(
-                                    text = release.publishedAt.take(10),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-
-                            if (formattedLines.isEmpty()) {
-                                Text(
-                                    text = "No release notes provided.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            } else {
-                                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    formattedLines.forEach { line ->
-                                        Text(
-                                            text = line,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    if (idx == 0 && !release.isPreRelease) {
+                                        ExpressiveTonalPill(
+                                            text = "Latest",
+                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        )
+                                    }
+                                    if (isCurrent) {
+                                        ExpressiveTonalPill(
+                                            text = "Installed",
+                                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        )
+                                    }
+                                    if (release.isPreRelease) {
+                                        ExpressiveTonalPill(
+                                            text = "Pre-release",
+                                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                                         )
                                     }
                                 }
-                            }
 
-                            if (isNewer && release.apkDownloadUrl != null) {
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Button(
-                                    onClick = {
-                                        onDismiss()
-                                        onSelectReleaseToDownload(release)
-                                    },
-                                    shape = CircleShape,
-                                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
-                                ) {
-                                    Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Download ${release.tagName}")
+                                if (release.publishedAt.length >= 10) {
+                                    Text(
+                                        text = release.publishedAt.take(10),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+
+                                if (formattedLines.isEmpty()) {
+                                    Text(
+                                        text = "No release notes provided.",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                } else {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        formattedLines.forEach { line ->
+                                            Text(
+                                                text = line,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (isNewer && release.apkDownloadUrl != null) {
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Button(
+                                        onClick = {
+                                            haptics.primaryAction()
+                                            onDismiss()
+                                            onSelectReleaseToDownload(release)
+                                        },
+                                        shape = CircleShape,
+                                        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Download ${release.tagName}")
+                                    }
                                 }
                             }
                         }
@@ -503,27 +526,6 @@ internal fun ChangelogsBottomSheet(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SmallVersionBadge(
-    text: String,
-    container: Color,
-    content: Color,
-) {
-    Surface(
-        shape = CircleShape,
-        color = container,
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            color = content,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-        )
     }
 }
 

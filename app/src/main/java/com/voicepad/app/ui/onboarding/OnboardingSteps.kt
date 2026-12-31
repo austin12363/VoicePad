@@ -7,15 +7,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,7 +32,6 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -46,21 +46,22 @@ import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
-import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,7 +75,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,9 +89,19 @@ import com.voicepad.app.model.WhisperLanguages
 import com.voicepad.app.model.WhisperModelVariant
 import com.voicepad.app.speech.AiTitleEngine
 import com.voicepad.app.speech.AiTitleModelState
+import com.voicepad.app.ui.components.ExpressiveGroupItem
+import com.voicepad.app.ui.components.ExpressiveGroupedColumn
+import com.voicepad.app.ui.components.ExpressiveIconContainer
+import com.voicepad.app.ui.components.ExpressiveNavRow
+import com.voicepad.app.ui.components.ExpressiveSectionHeader
+import com.voicepad.app.ui.components.ExpressiveSwitchRow
+import com.voicepad.app.ui.components.ExpressiveTonalPill
 import com.voicepad.app.ui.components.LanguageBadge
 import com.voicepad.app.ui.components.LanguageSelectorBottomSheet
+import com.voicepad.app.ui.components.rememberVoicePadHaptics
+import com.voicepad.app.ui.theme.LocalReducedMotion
 import com.voicepad.app.ui.theme.VoicePadTabularStyles
+import com.voicepad.app.ui.theme.expressiveCardContainerColor
 import com.voicepad.app.util.formatFileSize
 import com.voicepad.app.util.formatMbProgress
 
@@ -111,12 +121,12 @@ internal fun WelcomeStep(
             verticalArrangement = Arrangement.Center,
         ) {
             Spacer(modifier = Modifier.height(12.dp))
-            StudioBrandGlyph(modifier = Modifier.size(72.dp))
+            StudioBrandGlyph(modifier = Modifier.size(88.dp))
             Spacer(modifier = Modifier.height(24.dp))
 
             Text(
                 text = "VoicePad",
-                style = MaterialTheme.typography.displayLarge,
+                style = MaterialTheme.typography.displayMediumEmphasized,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(10.dp))
@@ -128,7 +138,7 @@ internal fun WelcomeStep(
 
             Spacer(modifier = Modifier.height(28.dp))
 
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            ExpressiveGroupedColumn {
                 val features = listOf(
                     Triple(
                         Icons.Rounded.CloudOff,
@@ -138,7 +148,7 @@ internal fun WelcomeStep(
                     Triple(
                         Icons.Rounded.GraphicEq,
                         "Multi-mic & stereo ready",
-                        "Detects built-in and external mics for mono or true stereo capture.",
+                        "Detects built-in and external mics for mono or stereo capture.",
                     ),
                     Triple(
                         Icons.Rounded.RecordVoiceOver,
@@ -148,24 +158,20 @@ internal fun WelcomeStep(
                     Triple(
                         Icons.Rounded.Storage,
                         "Compact Opus, AAC & MP3",
-                        "Tune bitrates so long recordings take only megabytes, not gigabytes.",
+                        "Tune bitrates so long recordings take only megabytes.",
                     ),
                 )
                 features.forEachIndexed { index, (icon, title, description) ->
-                    Surface(
-                        shape = connectedItemShape(index, features.size),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                        shadowElevation = 0.dp,
-                        tonalElevation = 0.dp,
-                        modifier = Modifier.fillMaxWidth(),
+                    ExpressiveGroupItem(
+                        position = index,
+                        total = features.size,
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            TonalIconBadge(icon = icon)
+                            ExpressiveIconContainer(icon = icon)
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = title,
@@ -188,7 +194,7 @@ internal fun WelcomeStep(
         }
 
         PrimaryPillButton(
-            label = "Get Started",
+            label = "Get started",
             onClick = onGetStarted,
             modifier = Modifier
                 .fillMaxWidth()
@@ -214,6 +220,7 @@ internal fun PermissionsAndHardwareStep(
     onToggleStereo: (Boolean) -> Unit,
     onContinue: () -> Unit,
 ) {
+    val haptics = rememberVoicePadHaptics()
     val supportsPostNotifications = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
 
     val multipleLauncher = rememberLauncherForActivityResult(
@@ -271,35 +278,28 @@ internal fun PermissionsAndHardwareStep(
         ) {
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "Permissions & Hardware",
-                style = MaterialTheme.typography.headlineLarge,
+                text = "Permissions & hardware",
+                style = MaterialTheme.typography.headlineLargeEmphasized,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "Grant access and verify the microphones and memory tier detected on this phone.",
+                text = "Grant access and confirm the microphones and memory tier detected on this phone.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             Spacer(modifier = Modifier.height(22.dp))
-            StepSectionLabel("PERMISSIONS")
-            Spacer(modifier = Modifier.height(8.dp))
+            ExpressiveSectionHeader(title = "Permissions")
+            Spacer(modifier = Modifier.height(4.dp))
 
             val permCount = if (supportsPostNotifications) 2 else 1
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Surface(
-                    shape = connectedItemShape(0, permCount),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+            ExpressiveGroupedColumn {
+                ExpressiveGroupItem(position = 0, total = permCount) {
                     PermissionItemRow(
                         icon = Icons.Rounded.Mic,
                         title = "Microphone",
-                        badgeLabel = "REQUIRED",
+                        badgeLabel = "Required",
                         description = "Record voice notes directly on this device.",
                         isGranted = isMicGranted,
                         actionLabel = if (micPermanentlyDenied) "Settings" else "Allow",
@@ -315,19 +315,12 @@ internal fun PermissionsAndHardwareStep(
                 }
 
                 if (supportsPostNotifications) {
-                    Surface(
-                        shape = connectedItemShape(1, permCount),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                        shadowElevation = 0.dp,
-                        tonalElevation = 0.dp,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
+                    ExpressiveGroupItem(position = 1, total = permCount) {
                         PermissionItemRow(
                             icon = Icons.Rounded.Notifications,
                             title = "Notifications",
-                            badgeLabel = "OPTIONAL",
-                            description = "Show controls during background recording & downloads.",
+                            badgeLabel = "Optional",
+                            description = "Show controls during background recording and downloads.",
                             isGranted = isNotificationGranted,
                             actionLabel = "Allow",
                             onAction = {
@@ -344,7 +337,7 @@ internal fun PermissionsAndHardwareStep(
                 Spacer(modifier = Modifier.height(14.dp))
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.errorContainer,
                     shadowElevation = 0.dp,
                     tonalElevation = 0.dp,
@@ -355,29 +348,23 @@ internal fun PermissionsAndHardwareStep(
                     ) {
                         Text(
                             text = "Microphone access is turned off",
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                         )
                         Text(
                             text = "Open App Settings, enable Microphone permission, and return here.",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                         )
-                        OutlinedButton(
+                        FilledTonalButton(
                             onClick = onOpenAppSettings,
                             shape = CircleShape,
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.45f),
-                            ),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                            ),
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Open App Settings")
@@ -387,164 +374,128 @@ internal fun PermissionsAndHardwareStep(
             }
 
             Spacer(modifier = Modifier.height(22.dp))
-            StepSectionLabel("DETECTED HARDWARE")
-            Spacer(modifier = Modifier.height(8.dp))
+            ExpressiveSectionHeader(title = "Detected hardware")
+            Spacer(modifier = Modifier.height(4.dp))
 
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                val hwCardCount = if (deviceCapabilities != null) 2 else 1
-                var cardIdx = 0
-
+            val hwCount = if (deviceCapabilities != null) 3 else 2
+            var hwIdx = 0
+            ExpressiveGroupedColumn {
                 if (deviceCapabilities != null) {
-                    Surface(
-                        shape = connectedItemShape(cardIdx++, hwCardCount),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                        shadowElevation = 0.dp,
-                        tonalElevation = 0.dp,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    TonalIconBadge(icon = Icons.Rounded.Memory)
-                                    Column {
-                                        Text(
-                                            text = deviceCapabilities.tier.displayName,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                        Text(
-                                            text = deviceCapabilities.formattedSummary(),
-                                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                                MonoStatusPill(
-                                    text = deviceCapabilities.tier.badgeLabel,
-                                    containerColor = when (deviceCapabilities.tier) {
-                                        DeviceTier.ULTRA_FLAGSHIP -> MaterialTheme.colorScheme.primaryContainer
-                                        DeviceTier.MID_RANGE -> MaterialTheme.colorScheme.secondaryContainer
-                                        DeviceTier.ENTRY_LOW_RAM -> MaterialTheme.colorScheme.surfaceContainerHigh
-                                    },
-                                    contentColor = when (deviceCapabilities.tier) {
-                                        DeviceTier.ULTRA_FLAGSHIP -> MaterialTheme.colorScheme.onPrimaryContainer
-                                        DeviceTier.MID_RANGE -> MaterialTheme.colorScheme.onSecondaryContainer
-                                        DeviceTier.ENTRY_LOW_RAM -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Microphones & Stereo toggle
-                Surface(
-                    shape = connectedItemShape(cardIdx, hwCardCount),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ExpressiveGroupItem(
+                        position = hwIdx++,
+                        total = hwCount,
+                        contentPadding = PaddingValues(16.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            TonalIconBadge(icon = Icons.Rounded.GraphicEq)
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Microphones",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Text(
-                                    text = microphoneCapabilities.summaryLabel(),
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            IconButton(
-                                onClick = onRefreshMics,
-                                modifier = Modifier.size(36.dp),
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Refresh,
-                                    contentDescription = "Refresh microphones",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-
-                        if (microphoneCapabilities.micDetails.isNotEmpty()) {
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                microphoneCapabilities.micDetails.take(4).forEach { mic ->
-                                    MonoStatusPill(
-                                        text = "${mic.locationLabel} · ${mic.directionalityLabel}",
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                ExpressiveIconContainer(icon = Icons.Rounded.Memory)
+                                Column {
+                                    Text(
+                                        text = deviceCapabilities.tier.displayName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Text(
+                                        text = deviceCapabilities.formattedSummary(),
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
-                        }
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = microphoneCapabilities.supportsStereoCapture) {
-                                    onToggleStereo(!stereoEnabled)
-                                }
-                                .padding(top = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                                Text(
-                                    text = "Record in Stereo",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (microphoneCapabilities.supportsStereoCapture) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                )
-                                Text(
-                                    text = if (microphoneCapabilities.supportsStereoCapture) {
-                                        "Uses paired mics at 48 kHz for spatial recordings."
-                                    } else {
-                                        "This device reports mono-only capture."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Switch(
-                                checked = stereoEnabled && microphoneCapabilities.supportsStereoCapture,
-                                onCheckedChange = onToggleStereo,
-                                enabled = microphoneCapabilities.supportsStereoCapture,
+                            ExpressiveTonalPill(
+                                text = deviceCapabilities.tier.badgeLabel,
+                                containerColor = when (deviceCapabilities.tier) {
+                                    DeviceTier.ULTRA_FLAGSHIP -> MaterialTheme.colorScheme.primaryContainer
+                                    DeviceTier.MID_RANGE -> MaterialTheme.colorScheme.secondaryContainer
+                                    DeviceTier.ENTRY_LOW_RAM -> MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                contentColor = when (deviceCapabilities.tier) {
+                                    DeviceTier.ULTRA_FLAGSHIP -> MaterialTheme.colorScheme.onPrimaryContainer
+                                    DeviceTier.MID_RANGE -> MaterialTheme.colorScheme.onSecondaryContainer
+                                    DeviceTier.ENTRY_LOW_RAM -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                             )
                         }
                     }
                 }
+
+                ExpressiveGroupItem(
+                    position = hwIdx++,
+                    total = hwCount,
+                    contentPadding = PaddingValues(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 14.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        ExpressiveIconContainer(icon = Icons.Rounded.GraphicEq)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Microphones",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = microphoneCapabilities.summaryLabel(),
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                haptics.tap()
+                                onRefreshMics()
+                            },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh microphones",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    if (microphoneCapabilities.micDetails.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(end = 10.dp),
+                        ) {
+                            microphoneCapabilities.micDetails.take(4).forEach { mic ->
+                                ExpressiveTonalPill(
+                                    text = "${mic.locationLabel} · ${mic.directionalityLabel}",
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                ExpressiveSwitchRow(
+                    position = hwIdx,
+                    total = hwCount,
+                    title = "Record in stereo",
+                    subtitle = if (microphoneCapabilities.supportsStereoCapture) {
+                        "Uses paired mics at 48 kHz for spatial recordings."
+                    } else {
+                        "This device reports mono-only capture."
+                    },
+                    checked = stereoEnabled && microphoneCapabilities.supportsStereoCapture,
+                    enabled = microphoneCapabilities.supportsStereoCapture,
+                    onCheckedChange = onToggleStereo,
+                )
             }
 
             Spacer(modifier = Modifier.height(20.dp))
@@ -565,9 +516,9 @@ internal fun PermissionsAndHardwareStep(
                 } else {
                     PrimaryPillButton(
                         label = if (supportsPostNotifications && !isNotificationGranted) {
-                            "Grant Permissions"
+                            "Grant permissions"
                         } else {
-                            "Allow Microphone"
+                            "Allow microphone"
                         },
                         onClick = requestMissing,
                         modifier = Modifier.fillMaxWidth(),
@@ -594,14 +545,16 @@ private fun PermissionItemRow(
     actionLabel: String,
     onAction: () -> Unit,
 ) {
+    val haptics = rememberVoicePadHaptics()
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .defaultMinSize(minHeight = 72.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        TonalIconBadge(
+        ExpressiveIconContainer(
             icon = if (isGranted) Icons.Rounded.Check else icon,
             containerColor = if (isGranted) {
                 MaterialTheme.colorScheme.primaryContainer
@@ -621,10 +574,10 @@ private fun PermissionItemRow(
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
-                MonoStatusPill(
+                ExpressiveTonalPill(
                     text = badgeLabel,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -640,14 +593,17 @@ private fun PermissionItemRow(
         if (isGranted) {
             Text(
                 text = "Granted",
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
             )
         } else {
-            OutlinedButton(
-                onClick = onAction,
+            FilledTonalButton(
+                onClick = {
+                    haptics.tap()
+                    onAction()
+                },
                 shape = CircleShape,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
                 Text(actionLabel)
             }
@@ -676,6 +632,7 @@ internal fun SpeechEngineAndLanguageStep(
     onCancel: () -> Unit,
     onContinue: () -> Unit,
 ) {
+    val haptics = rememberVoicePadHaptics()
     var showLanguageSheet by rememberSaveable { mutableStateOf(false) }
     val normalizedCode = selectedLanguage.trim().lowercase()
     val pinnedLanguages = remember { WhisperLanguages.PINNED_LANGUAGES }
@@ -694,8 +651,8 @@ internal fun SpeechEngineAndLanguageStep(
         ) {
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = "Speech Engine & Language",
-                style = MaterialTheme.typography.headlineLarge,
+                text = "Speech engine & language",
+                style = MaterialTheme.typography.headlineLargeEmphasized,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -706,10 +663,10 @@ internal fun SpeechEngineAndLanguageStep(
             )
 
             Spacer(modifier = Modifier.height(22.dp))
-            StepSectionLabel("WHISPER MODEL")
-            Spacer(modifier = Modifier.height(8.dp))
+            ExpressiveSectionHeader(title = "Whisper model")
+            Spacer(modifier = Modifier.height(4.dp))
 
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            ExpressiveGroupedColumn {
                 val variants = WhisperModelVariant.entries
                 variants.forEachIndexed { index, variant ->
                     val headroom = deviceCapabilities?.headroomFor(variant) ?: ModelHeadroomStatus.SAFE
@@ -721,13 +678,17 @@ internal fun SpeechEngineAndLanguageStep(
                         warningMessage = warning,
                         isSelected = isSelected,
                         enabled = !isDownloadingOrVerifying,
-                        shape = connectedItemShape(index, variants.size),
-                        onClick = { onSelectVariant(variant) },
+                        position = index,
+                        total = variants.size,
+                        onClick = {
+                            haptics.tap()
+                            onSelectVariant(variant)
+                        },
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
             ModelDownloadStatusCard(
                 variant = selectedModelVariant,
                 downloadState = downloadState,
@@ -737,21 +698,27 @@ internal fun SpeechEngineAndLanguageStep(
             )
 
             Spacer(modifier = Modifier.height(22.dp))
-            StepSectionLabel("AUTO-TITLING (OPTIONAL)")
-            Spacer(modifier = Modifier.height(8.dp))
+            ExpressiveSectionHeader(title = "Auto-titling (optional)")
+            Spacer(modifier = Modifier.height(4.dp))
 
             AutoTitlingChoiceGroup(
                 useAiTitleGenerator = useAiTitleGenerator,
                 aiTitleModelState = aiTitleModelState,
-                onSelectInstantTitles = onSelectInstantTitles,
-                onSelectAiTitles = onSelectAiTitles,
+                onSelectInstantTitles = {
+                    haptics.tap()
+                    onSelectInstantTitles()
+                },
+                onSelectAiTitles = {
+                    haptics.tap()
+                    onSelectAiTitles()
+                },
                 onDownloadAiTitleModel = onDownloadAiTitleModel,
                 onCancelAiTitleDownload = onCancelAiTitleDownload,
             )
 
             Spacer(modifier = Modifier.height(22.dp))
-            StepSectionLabel("DEFAULT LANGUAGE")
-            Spacer(modifier = Modifier.height(8.dp))
+            ExpressiveSectionHeader(title = "Default language")
+            Spacer(modifier = Modifier.height(4.dp))
 
             Row(
                 modifier = Modifier
@@ -768,8 +735,12 @@ internal fun SpeechEngineAndLanguageStep(
                     }
                     FilterChip(
                         selected = isSelected,
-                        onClick = { onSelectLanguageAndTask(language.code, selectedTask) },
+                        onClick = {
+                            haptics.tap()
+                            onSelectLanguageAndTask(language.code, selectedTask)
+                        },
                         shape = CircleShape,
+                        border = null,
                         label = {
                             Text(
                                 text = label,
@@ -777,120 +748,87 @@ internal fun SpeechEngineAndLanguageStep(
                                 maxLines = 1,
                             )
                         },
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = isSelected,
-                            borderColor = MaterialTheme.colorScheme.outlineVariant,
-                            selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                            borderWidth = 1.dp,
-                            selectedBorderWidth = 1.dp,
-                        ),
                         colors = FilterChipDefaults.filterChipColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                             labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                             selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     )
                 }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Surface(
-                    onClick = { showLanguageSheet = true },
-                    shape = connectedItemShape(0, 2),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
+            ExpressiveGroupedColumn {
+                ExpressiveNavRow(
+                    position = 0,
+                    total = 2,
+                    title = WhisperLanguages.displayNameFor(selectedLanguage),
+                    subtitle = "Browse all 99+ Whisper languages",
+                    trailing = {
                         LanguageBadge(languageCode = selectedLanguage)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = WhisperLanguages.displayNameFor(selectedLanguage),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "Browse all 99+ Whisper languages",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = "Choose language",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+                    },
+                    onClick = { showLanguageSheet = true },
+                )
 
-                Surface(
-                    shape = connectedItemShape(1, 2),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth(),
+                ExpressiveGroupItem(
+                    position = 1,
+                    total = 2,
+                    contentPadding = PaddingValues(16.dp),
                 ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            ONBOARDING_TASK_OPTIONS.forEachIndexed { index, (taskValue, label) ->
-                                SegmentedButton(
-                                    selected = selectedTask == taskValue,
-                                    onClick = { onSelectLanguageAndTask(selectedLanguage, taskValue) },
-                                    shape = SegmentedButtonDefaults.itemShape(
-                                        index = index,
-                                        count = ONBOARDING_TASK_OPTIONS.size,
-                                    ),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                    colors = SegmentedButtonDefaults.colors(
-                                        activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    ),
-                                    icon = {},
-                                    label = {
-                                        Text(
-                                            text = label,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    },
-                                )
-                            }
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        ONBOARDING_TASK_OPTIONS.forEachIndexed { index, (taskValue, label) ->
+                            SegmentedButton(
+                                selected = selectedTask == taskValue,
+                                onClick = {
+                                    haptics.tap()
+                                    onSelectLanguageAndTask(selectedLanguage, taskValue)
+                                },
+                                shape = SegmentedButtonDefaults.itemShape(
+                                    index = index,
+                                    count = ONBOARDING_TASK_OPTIONS.size,
+                                ),
+                                border = BorderStroke(0.dp, Color.Transparent),
+                                colors = SegmentedButtonDefaults.colors(
+                                    activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    activeBorderColor = Color.Transparent,
+                                    inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    inactiveBorderColor = Color.Transparent,
+                                ),
+                                icon = {},
+                                label = {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                            )
                         }
-                        Text(
-                            text = if (selectedTask == UserPreferencesRepository.TASK_TRANSLATE) {
-                                "Translates spoken audio into English text."
-                            } else {
-                                "Preserves the spoken language mix, including natural Taglish."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
                     }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = if (selectedTask == UserPreferencesRepository.TASK_TRANSLATE) {
+                            "Translates spoken audio into English text."
+                        } else {
+                            "Preserves the spoken language mix, including natural Taglish."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
 
             Spacer(modifier = Modifier.height(20.dp))
         }
 
+        // Continue stays gated ONLY on Whisper isModelReady (optional AI titler never blocks setup)
         PrimaryPillButton(
             label = "Continue",
             onClick = onContinue,
@@ -923,133 +861,125 @@ private fun ConnectedModelChoiceCard(
     warningMessage: String?,
     isSelected: Boolean,
     enabled: Boolean,
-    shape: Shape,
+    position: Int,
+    total: Int,
     onClick: () -> Unit,
 ) {
     val hasWarning = headroom == ModelHeadroomStatus.EXCEEDS_HEADROOM ||
         headroom == ModelHeadroomStatus.HIGH_OOM_RISK
     val containerColor = if (isSelected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
     } else {
-        MaterialTheme.colorScheme.surfaceContainerLow
-    }
-    val borderColor = when {
-        isSelected -> MaterialTheme.colorScheme.primary
-        headroom == ModelHeadroomStatus.HIGH_OOM_RISK -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
-        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+        expressiveCardContainerColor()
     }
 
-    Surface(
-        onClick = onClick,
+    ExpressiveGroupItem(
+        position = position,
+        total = total,
+        containerColor = containerColor,
         enabled = enabled,
-        modifier = Modifier.fillMaxWidth(),
-        shape = shape,
-        color = containerColor,
-        border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor),
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = "Selected",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    } else if (hasWarning) {
-                        Icon(
-                            imageVector = Icons.Rounded.WarningAmber,
-                            contentDescription = "Memory warning",
-                            tint = if (headroom == ModelHeadroomStatus.HIGH_OOM_RISK) {
-                                MaterialTheme.colorScheme.error
-                            } else {
-                                MaterialTheme.colorScheme.tertiary
-                            },
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
-                    Text(
-                        text = variant.displayName,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "Selected",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                } else if (hasWarning) {
+                    Icon(
+                        imageVector = Icons.Rounded.WarningAmber,
+                        contentDescription = "Memory warning",
+                        tint = if (headroom == ModelHeadroomStatus.HIGH_OOM_RISK) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.tertiary
+                        },
+                        modifier = Modifier.size(18.dp),
                     )
                 }
-                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = formatFileSize(variant.totalBytes),
-                    style = VoicePadTabularStyles.monoBadge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = variant.displayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = variant.tagline,
-                style = MaterialTheme.typography.bodySmall,
+                text = formatFileSize(variant.totalBytes),
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
             )
+        }
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                MonoStatusPill(
-                    text = "~${formatFileSize(variant.estimatedRamBytes)} RAM",
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = variant.tagline,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        Spacer(modifier = Modifier.height(8.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            ExpressiveTonalPill(
+                text = "~${formatFileSize(variant.estimatedRamBytes)} RAM",
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val (badgeLabel, bg, fg) = when (headroom) {
+                ModelHeadroomStatus.RECOMMENDED -> Triple(
+                    "Recommended",
+                    MaterialTheme.colorScheme.secondaryContainer,
+                    MaterialTheme.colorScheme.onSecondaryContainer,
                 )
-                val (badgeLabel, bg, fg) = when (headroom) {
-                    ModelHeadroomStatus.RECOMMENDED -> Triple(
-                        "RECOMMENDED",
-                        MaterialTheme.colorScheme.secondaryContainer,
-                        MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                    ModelHeadroomStatus.SAFE -> Triple(
-                        "SAFE",
-                        MaterialTheme.colorScheme.surfaceContainerHigh,
-                        MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    ModelHeadroomStatus.EXCEEDS_HEADROOM -> Triple(
-                        "EXCEEDS HEADROOM",
-                        MaterialTheme.colorScheme.tertiaryContainer,
-                        MaterialTheme.colorScheme.onTertiaryContainer,
-                    )
-                    ModelHeadroomStatus.HIGH_OOM_RISK -> Triple(
-                        "HIGH OOM RISK",
-                        MaterialTheme.colorScheme.errorContainer,
-                        MaterialTheme.colorScheme.onErrorContainer,
-                    )
-                }
-                MonoStatusPill(text = badgeLabel, containerColor = bg, contentColor = fg)
-            }
-
-            if (warningMessage != null && isSelected) {
-                Text(
-                    text = warningMessage,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                    color = if (headroom == ModelHeadroomStatus.HIGH_OOM_RISK) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.tertiary
-                    },
+                ModelHeadroomStatus.SAFE -> Triple(
+                    "Safe",
+                    MaterialTheme.colorScheme.surfaceContainerHigh,
+                    MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ModelHeadroomStatus.EXCEEDS_HEADROOM -> Triple(
+                    "Tight RAM",
+                    MaterialTheme.colorScheme.tertiaryContainer,
+                    MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+                ModelHeadroomStatus.HIGH_OOM_RISK -> Triple(
+                    "High OOM risk",
+                    MaterialTheme.colorScheme.errorContainer,
+                    MaterialTheme.colorScheme.onErrorContainer,
                 )
             }
+            ExpressiveTonalPill(text = badgeLabel, containerColor = bg, contentColor = fg)
+        }
+
+        if (warningMessage != null && isSelected) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = warningMessage,
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = if (headroom == ModelHeadroomStatus.HIGH_OOM_RISK) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.tertiary
+                },
+            )
         }
     }
 }
@@ -1062,22 +992,15 @@ private fun ModelDownloadStatusCard(
     onRetryOrStart: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val haptics = rememberVoicePadHaptics()
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         color = when {
-            isModelReady -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            isModelReady -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
             downloadState is ModelDownloadState.Error -> MaterialTheme.colorScheme.errorContainer
             else -> MaterialTheme.colorScheme.surfaceContainerLow
         },
-        border = BorderStroke(
-            1.dp,
-            when {
-                isModelReady -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                downloadState is ModelDownloadState.Error -> MaterialTheme.colorScheme.error.copy(alpha = 0.4f)
-                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-            },
-        ),
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
     ) {
@@ -1104,7 +1027,7 @@ private fun ModelDownloadStatusCard(
                             style = VoicePadTabularStyles.scrubberTime,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
-                        MonoStatusPill(
+                        ExpressiveTonalPill(
                             text = "$percent%",
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
                             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -1177,20 +1100,24 @@ private fun ModelDownloadStatusCard(
                 downloadState is ModelDownloadState.Error -> {
                     Text(
                         text = downloadState.message,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                     )
                     Button(
-                        onClick = onRetryOrStart,
+                        onClick = {
+                            haptics.primaryAction()
+                            onRetryOrStart()
+                        },
                         shape = CircleShape,
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.error,
                             contentColor = MaterialTheme.colorScheme.onError,
                         ),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
-                        Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Retry Download")
+                        Text("Retry download")
                     }
                 }
 
@@ -1201,12 +1128,13 @@ private fun ModelDownloadStatusCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Button(
-                        onClick = onRetryOrStart,
+                        onClick = {
+                            haptics.primaryAction()
+                            onRetryOrStart()
+                        },
                         shape = CircleShape,
-                        elevation = ButtonDefaults.buttonElevation(
-                            defaultElevation = 0.dp,
-                            pressedElevation = 0.dp,
-                        ),
+                        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
                         Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
@@ -1228,290 +1156,276 @@ private fun AutoTitlingChoiceGroup(
     onDownloadAiTitleModel: () -> Unit,
     onCancelAiTitleDownload: () -> Unit,
 ) {
+    val haptics = rememberVoicePadHaptics()
     val instantSelected = !useAiTitleGenerator
     val aiSelected = useAiTitleGenerator
     val aiSizeLabel = formatFileSize(AiTitleEngine.EXPECTED_BYTES)
     val aiRamLabel = formatFileSize(AiTitleEngine.ESTIMATED_RAM_BYTES)
 
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+    ExpressiveGroupedColumn {
         // Card 0: Instant built-in heuristic titler
-        Surface(
-            onClick = onSelectInstantTitles,
-            shape = connectedItemShape(0, 2),
-            color = if (instantSelected) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+        ExpressiveGroupItem(
+            position = 0,
+            total = 2,
+            containerColor = if (instantSelected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
             } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
+                expressiveCardContainerColor()
             },
-            border = BorderStroke(
-                width = if (instantSelected) 1.5.dp else 1.dp,
-                color = if (instantSelected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                },
-            ),
-            shadowElevation = 0.dp,
-            tonalElevation = 0.dp,
-            modifier = Modifier.fillMaxWidth(),
+            onClick = onSelectInstantTitles,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        if (instantSelected) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = "Selected",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        Text(
-                            text = "Instant Titles (Built-in)",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                    if (instantSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Selected",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "0 MB",
-                        style = VoicePadTabularStyles.monoBadge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = "Instant titles (built-in)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "Instant offline headline from your transcript. Works on every phone.",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "0 MB",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    MonoStatusPill(
-                        text = "DEFAULT",
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                    MonoStatusPill(
-                        text = "ZERO RAM",
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Instant offline headline from your transcript. Works on every phone.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ExpressiveTonalPill(
+                    text = "Default",
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                )
+                ExpressiveTonalPill(
+                    text = "Zero RAM",
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 
         // Card 1: Optional Gemma 3 270M Instruct AI Smart Titles
-        Surface(
-            onClick = onSelectAiTitles,
-            shape = connectedItemShape(1, 2),
-            color = if (aiSelected) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f)
+        ExpressiveGroupItem(
+            position = 1,
+            total = 2,
+            containerColor = if (aiSelected) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
             } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
+                expressiveCardContainerColor()
             },
-            border = BorderStroke(
-                width = if (aiSelected) 1.5.dp else 1.dp,
-                color = if (aiSelected) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                },
-            ),
-            shadowElevation = 0.dp,
-            tonalElevation = 0.dp,
-            modifier = Modifier.fillMaxWidth(),
+            onClick = onSelectAiTitles,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
+                    Icon(
+                        imageVector = if (aiSelected) {
+                            Icons.Rounded.CheckCircle
+                        } else {
+                            Icons.Rounded.AutoAwesome
+                        },
+                        contentDescription = if (aiSelected) "Selected" else null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "AI smart titles (Gemma 3 270M)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = aiSizeLabel,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Summarizes English, Tagalog & Taglish notes into natural 3–6 word titles. Falls back to Instant titles if skipped.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ExpressiveTonalPill(
+                    text = "Optional",
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                ExpressiveTonalPill(
+                    text = "~$aiRamLabel RAM",
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+            when (aiTitleModelState) {
+                AiTitleModelState.NotDownloaded -> {
+                    if (aiSelected) {
+                        Button(
+                            onClick = {
+                                haptics.primaryAction()
+                                onDownloadAiTitleModel()
+                            },
+                            shape = CircleShape,
+                            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Download $aiSizeLabel")
+                        }
+                    } else {
+                        FilledTonalButton(
+                            onClick = {
+                                haptics.primaryAction()
+                                onDownloadAiTitleModel()
+                            },
+                            shape = CircleShape,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        ) {
+                            Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Download $aiSizeLabel")
+                        }
+                    }
+                }
+
+                is AiTitleModelState.Downloading -> {
+                    val safeTotal = aiTitleModelState.totalBytes.coerceAtLeast(1L)
+                    val fraction = (aiTitleModelState.downloadedBytes.toFloat() / safeTotal.toFloat())
+                        .coerceIn(0f, 1f)
+                    val percent = (fraction * 100f).toInt().coerceIn(0, 100)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = formatMbProgress(aiTitleModelState.downloadedBytes, aiTitleModelState.totalBytes),
+                            style = VoicePadTabularStyles.scrubberTime,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        ExpressiveTonalPill(
+                            text = "$percent%",
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LinearWavyProgressIndicator(
+                        progress = { fraction },
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(onClick = onCancelAiTitleDownload) {
+                            Text("Cancel")
+                        }
+                    }
+                }
+
+                AiTitleModelState.Verifying -> {
+                    Text(
+                        text = "Verifying SHA-256 checksum…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LinearWavyProgressIndicator(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    )
+                }
+
+                AiTitleModelState.Ready -> {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(
-                            imageVector = if (aiSelected) {
-                                Icons.Rounded.CheckCircle
-                            } else {
-                                Icons.Rounded.AutoAwesome
-                            },
-                            contentDescription = if (aiSelected) "Selected" else null,
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Ready",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp),
                         )
                         Text(
-                            text = "AI Smart Titles (Gemma 3 270M)",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            text = "Gemma 3 270M ready",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
+                }
+
+                is AiTitleModelState.Error -> {
                     Text(
-                        text = aiSizeLabel,
-                        style = VoicePadTabularStyles.monoBadge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        text = aiTitleModelState.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
                     )
-                }
-
-                Text(
-                    text = "Summarizes English, Tagalog & Taglish notes into natural 3–6 word titles. Falls back to Instant Titles if skipped.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    MonoStatusPill(
-                        text = "OPTIONAL",
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    MonoStatusPill(
-                        text = "~$aiRamLabel RAM",
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-
-                when (aiTitleModelState) {
-                    AiTitleModelState.NotDownloaded -> {
-                        if (aiSelected) {
-                            Button(
-                                onClick = onDownloadAiTitleModel,
-                                shape = CircleShape,
-                                elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
-                            ) {
-                                Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Download $aiSizeLabel")
-                            }
-                        } else {
-                            OutlinedButton(
-                                onClick = onDownloadAiTitleModel,
-                                shape = CircleShape,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            ) {
-                                Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Download $aiSizeLabel")
-                            }
-                        }
-                    }
-
-                    is AiTitleModelState.Downloading -> {
-                        val safeTotal = aiTitleModelState.totalBytes.coerceAtLeast(1L)
-                        val fraction = (aiTitleModelState.downloadedBytes.toFloat() / safeTotal.toFloat())
-                            .coerceIn(0f, 1f)
-                        val percent = (fraction * 100f).toInt().coerceIn(0, 100)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = formatMbProgress(aiTitleModelState.downloadedBytes, aiTitleModelState.totalBytes),
-                                style = VoicePadTabularStyles.scrubberTime,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            MonoStatusPill(
-                                text = "$percent%",
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            )
-                        }
-                        LinearWavyProgressIndicator(
-                            progress = { fraction },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                        ) {
-                            TextButton(onClick = onCancelAiTitleDownload) {
-                                Text("Cancel")
-                            }
-                        }
-                    }
-
-                    AiTitleModelState.Verifying -> {
-                        Text(
-                            text = "Verifying SHA-256 checksum…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        LinearWavyProgressIndicator(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = MaterialTheme.colorScheme.primary,
-                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                        )
-                    }
-
-                    AiTitleModelState.Ready -> {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CheckCircle,
-                                contentDescription = "Ready",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = "Gemma 3 270M ready",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-
-                    is AiTitleModelState.Error -> {
-                        Text(
-                            text = aiTitleModelState.message,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                        OutlinedButton(
-                            onClick = onDownloadAiTitleModel,
-                            shape = CircleShape,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error,
-                            ),
-                        ) {
-                            Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Retry")
-                        }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.tap()
+                            onDownloadAiTitleModel()
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Retry")
                     }
                 }
             }
@@ -1533,6 +1447,8 @@ internal fun ReadyStep(
     onRetry: () -> Unit,
     onFinish: () -> Unit,
 ) {
+    val reducedMotion = LocalReducedMotion.current
+    val haptics = rememberVoicePadHaptics()
     val taskLabel = if (selectedTask == UserPreferencesRepository.TASK_TRANSLATE) {
         "Translate to EN"
     } else {
@@ -1557,14 +1473,32 @@ internal fun ReadyStep(
                 SelfCheckState.Idle,
                 SelfCheckState.Running,
                 -> {
-                    LoadingIndicator(
-                        modifier = Modifier.size(72.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+                    if (reducedMotion) {
+                        Box(
+                            modifier = Modifier
+                                .size(84.dp)
+                                .clip(MaterialShapes.SoftBurst.toShape())
+                                .background(MaterialTheme.colorScheme.primaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GraphicEq,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(34.dp),
+                            )
+                        }
+                    } else {
+                        ContainedLoadingIndicator(
+                            modifier = Modifier.size(84.dp),
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            indicatorColor = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                     Spacer(modifier = Modifier.height(24.dp))
                     Text(
                         text = "Checking offline engine",
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineMediumEmphasized,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                     )
@@ -1578,33 +1512,31 @@ internal fun ReadyStep(
                 }
 
                 SelfCheckState.Passed -> {
-                    Surface(
-                        modifier = Modifier.size(80.dp),
-                        shape = RoundedCornerShape(26.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shadowElevation = 0.dp,
-                        tonalElevation = 0.dp,
+                    Box(
+                        modifier = Modifier
+                            .size(88.dp)
+                            .clip(MaterialShapes.SoftBurst.toShape())
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Verified,
-                                contentDescription = "Verified",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(42.dp),
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Verified,
+                            contentDescription = "Verified",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(40.dp),
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(24.dp))
                     Text(
                         text = "Ready to record",
-                        style = MaterialTheme.typography.headlineLarge,
+                        style = MaterialTheme.typography.headlineLargeEmphasized,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Everything runs 100% locally. You can add groups, tune Whisper Large, or enable multi-voice detection anytime in Settings.",
+                        text = "Everything runs 100% locally. You can add groups, tune Whisper, or enable speaker ID anytime in Settings.",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -1613,30 +1545,29 @@ internal fun ReadyStep(
                     Spacer(modifier = Modifier.height(24.dp))
 
                     Surface(
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(24.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
                         shadowElevation = 0.dp,
                         tonalElevation = 0.dp,
                     ) {
                         FlowRow(
-                            modifier = Modifier.padding(16.dp),
+                            modifier = Modifier.padding(18.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             LanguageBadge(languageCode = selectedLanguage)
-                            MonoStatusPill(
+                            ExpressiveTonalPill(
                                 text = taskLabel,
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            MonoStatusPill(
+                            ExpressiveTonalPill(
                                 text = selectedModelVariant.shortLabel,
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
-                            MonoStatusPill(
-                                text = if (aiTitlesActive) "AI TITLES" else "INSTANT TITLES",
+                            ExpressiveTonalPill(
+                                text = if (aiTitlesActive) "AI titles" else "Instant titles",
                                 containerColor = if (aiTitlesActive) {
                                     MaterialTheme.colorScheme.primaryContainer
                                 } else {
@@ -1648,13 +1579,13 @@ internal fun ReadyStep(
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                             )
-                            MonoStatusPill(
-                                text = if (stereoEnabled) "STEREO" else "MONO",
+                            ExpressiveTonalPill(
+                                text = if (stereoEnabled) "Stereo" else "Mono",
                                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                             )
                             deviceCapabilities?.let {
-                                MonoStatusPill(
+                                ExpressiveTonalPill(
                                     text = it.tier.badgeLabel,
                                     containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1665,26 +1596,24 @@ internal fun ReadyStep(
                 }
 
                 is SelfCheckState.Failed -> {
-                    Surface(
-                        modifier = Modifier.size(80.dp),
-                        shape = RoundedCornerShape(26.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        shadowElevation = 0.dp,
-                        tonalElevation = 0.dp,
+                    Box(
+                        modifier = Modifier
+                            .size(88.dp)
+                            .clip(MaterialShapes.Cookie7Sided.toShape())
+                            .background(MaterialTheme.colorScheme.errorContainer),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.ErrorOutline,
-                                contentDescription = "Self-check failed",
-                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.size(38.dp),
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = "Self-check failed",
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(38.dp),
+                        )
                     }
                     Spacer(modifier = Modifier.height(24.dp))
                     Text(
                         text = "Engine check failed",
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = MaterialTheme.typography.headlineMediumEmphasized,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                     )
@@ -1696,14 +1625,17 @@ internal fun ReadyStep(
                         textAlign = TextAlign.Center,
                     )
                     Spacer(modifier = Modifier.height(18.dp))
-                    OutlinedButton(
-                        onClick = onRetry,
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.tap()
+                            onRetry()
+                        },
                         shape = CircleShape,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
                         Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Retry Check")
+                        Text("Retry check")
                     }
                 }
             }
@@ -1711,7 +1643,10 @@ internal fun ReadyStep(
 
         PrimaryPillButton(
             label = "Open VoicePad",
-            onClick = onFinish,
+            onClick = {
+                haptics.primaryAction()
+                onFinish()
+            },
             enabled = selfCheckState is SelfCheckState.Passed,
             modifier = Modifier
                 .fillMaxWidth()
@@ -1726,17 +1661,16 @@ private fun StudioBrandGlyph(modifier: Modifier = Modifier) {
     val barColor = MaterialTheme.colorScheme.primary
     val accentColor = MaterialTheme.colorScheme.onPrimaryContainer
 
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(24.dp),
-        color = containerColor,
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
+    Box(
+        modifier = modifier
+            .clip(MaterialShapes.Cookie9Sided.toShape())
+            .background(containerColor),
+        contentAlignment = Alignment.Center,
     ) {
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(18.dp),
+                .padding(24.dp),
         ) {
             val fractions = floatArrayOf(0.36f, 0.72f, 1.0f, 0.62f, 0.30f)
             val count = fractions.size
@@ -1766,8 +1700,12 @@ internal fun PrimaryPillButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val haptics = rememberVoicePadHaptics()
     Button(
-        onClick = onClick,
+        onClick = {
+            haptics.primaryAction()
+            onClick()
+        },
         enabled = enabled,
         modifier = modifier.height(56.dp),
         shape = CircleShape,
@@ -1791,67 +1729,6 @@ internal fun PrimaryPillButton(
             maxLines = 1,
         )
     }
-}
-
-@Composable
-private fun TonalIconBadge(
-    icon: ImageVector,
-    containerColor: Color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-    contentColor: Color = MaterialTheme.colorScheme.primary,
-) {
-    Box(
-        modifier = Modifier
-            .size(38.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(containerColor),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = contentColor,
-            modifier = Modifier.size(20.dp),
-        )
-    }
-}
-
-@Composable
-private fun MonoStatusPill(
-    text: String,
-    containerColor: Color,
-    contentColor: Color,
-) {
-    Surface(
-        shape = CircleShape,
-        color = containerColor,
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
-    ) {
-        Text(
-            text = text,
-            style = VoicePadTabularStyles.monoBadge,
-            color = contentColor,
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-        )
-    }
-}
-
-@Composable
-private fun StepSectionLabel(text: String) {
-    Text(
-        text = text,
-        style = VoicePadTabularStyles.monoBadge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = 4.dp),
-    )
-}
-
-private fun connectedItemShape(index: Int, count: Int): Shape = when {
-    count <= 1 -> RoundedCornerShape(22.dp)
-    index == 0 -> RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
-    index == count - 1 -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 22.dp, bottomEnd = 22.dp)
-    else -> RoundedCornerShape(6.dp)
 }
 
 private val ONBOARDING_TASK_OPTIONS = listOf(

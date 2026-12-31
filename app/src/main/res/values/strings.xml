@@ -9,11 +9,16 @@
     <string name="channel_downloads_description">Progress for downloading offline Whisper speech models</string>
     <string name="channel_transcription_name">Transcription</string>
     <string name="channel_transcription_description">On-device speech-to-text transcription progress</string>
+    <string name="channel_transcription_done_name">Completed transcripts</string>
+    <string name="channel_transcription_done_description">Notifies when offline transcription finishes or fails</string>
 
     <!-- Core labels -->
     <string name="notification_recording_title">Recording in progress</string>
     <string name="notification_recording_paused">Recording paused</string>
-    <string name="notification_stop">Stop</string>
+    <string name="notification_transcript_ready">Transcript ready</string>
+    <string name="notification_transcript_failed">Transcription failed</string>
+    <string name="notification_no_speech">No speech detected</string>
+    <string name="notification_stop">Save</string>
     <string name="notification_pause">Pause</string>
     <string name="notification_resume">Resume</string>
     <string name="notification_cancel">Cancel</string>

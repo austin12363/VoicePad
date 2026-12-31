@@ -1,7 +1,6 @@
 package com.voicepad.app.ui.components
 
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -9,8 +8,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,26 +19,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
+import com.voicepad.app.ui.theme.LocalReducedMotion
 
 /**
- * Organic Material 3 Expressive breathing card shown below already-revealed
+ * Borderless Material 3 Expressive progress card shown below already-revealed
  * transcript chunks while Whisper decodes the next chunk on-device.
  */
 @Composable
@@ -52,36 +49,34 @@ fun BreathingTranscriptionCard(
     hasRevealedChunks: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val infinite = rememberInfiniteTransition(label = "breathing_transcription")
-    val breath by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "breath_pulse",
-    )
-    val rotationDeg by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 18_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "scallop_spin",
-    )
+    val reducedMotion = LocalReducedMotion.current
+    val breath = if (reducedMotion) {
+        0.5f
+    } else {
+        val infinite = rememberInfiniteTransition(label = "breathing_transcription")
+        val animated by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1900, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "breath_pulse",
+        )
+        animated
+    }
 
-    val primaryColor = MaterialTheme.colorScheme.primary
     val containerAccent = if (isQueued) {
         MaterialTheme.colorScheme.tertiary
     } else {
-        primaryColor
+        MaterialTheme.colorScheme.primary
     }
-    val haloColor = containerAccent.copy(alpha = 0.12f + 0.10f * breath)
-    val coreColor = containerAccent.copy(alpha = 0.78f + 0.22f * breath)
-    val shimmerColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.08f + 0.08f * breath)
-    val scallopPath = remember { Path() }
+    val indicatorContainer = if (isQueued) {
+        MaterialTheme.colorScheme.tertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.primaryContainer
+    }
+    val shimmerColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.08f + 0.07f * breath)
 
     val statusTitle = when {
         isQueued -> "Queued for offline transcription…"
@@ -94,16 +89,15 @@ fun BreathingTranscriptionCard(
     }
 
     val statusCaption = when {
-        isQueued -> "Audio stays on this device and will stream chunk by chunk as soon as decoding starts."
+        isQueued -> "Audio stays on this device and streams chunk by chunk once decoding starts."
         hasRevealedChunks -> "Completed sections appear above as Whisper finishes each part."
-        else -> "Processing locally with Whisper. Each part will appear here as soon as it's decoded."
+        else -> "Processing locally with Whisper. Each part appears here as soon as it's decoded."
     }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
     ) {
@@ -115,50 +109,27 @@ fun BreathingTranscriptionCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                // Breathing scalloped Material 3 Expressive emblem
-                Box(
-                    modifier = Modifier.size(44.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Canvas(
+                if (reducedMotion) {
+                    Box(
                         modifier = Modifier
-                            .size(44.dp)
-                            .graphicsLayer {
-                                val outerScale = 0.88f + 0.20f * breath
-                                scaleX = outerScale
-                                scaleY = outerScale
-                            },
+                            .size(48.dp)
+                            .clip(MaterialShapes.SoftBurst.toShape())
+                            .background(indicatorContainer),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        drawCircle(color = haloColor)
+                        Icon(
+                            imageVector = Icons.Rounded.GraphicEq,
+                            contentDescription = null,
+                            tint = containerAccent,
+                            modifier = Modifier.size(22.dp),
+                        )
                     }
-                    Canvas(
-                        modifier = Modifier
-                            .size(30.dp)
-                            .graphicsLayer {
-                                val coreScale = 0.88f + 0.14f * breath
-                                scaleX = coreScale
-                                scaleY = coreScale
-                            },
-                    ) {
-                        val cx = size.width / 2f
-                        val cy = size.height / 2f
-                        val baseR = (size.minDimension / 2f) * 0.78f
-                        val amp = baseR * (0.14f + 0.05f * breath)
-                        val lobes = 6
-                        val steps = 72
-                        scallopPath.reset()
-                        for (s in 0..steps) {
-                            val theta = (s.toDouble() / steps) * 2.0 * PI
-                            val r = baseR + amp * sin(lobes * theta).toFloat()
-                            val x = cx + r * cos(theta).toFloat()
-                            val y = cy + r * sin(theta).toFloat()
-                            if (s == 0) scallopPath.moveTo(x, y) else scallopPath.lineTo(x, y)
-                        }
-                        scallopPath.close()
-                        rotate(degrees = rotationDeg) {
-                            drawPath(path = scallopPath, color = coreColor)
-                        }
-                    }
+                } else {
+                    ContainedLoadingIndicator(
+                        modifier = Modifier.size(48.dp),
+                        containerColor = indicatorContainer,
+                        indicatorColor = containerAccent,
+                    )
                 }
 
                 Column(
@@ -167,9 +138,7 @@ fun BreathingTranscriptionCard(
                 ) {
                     Text(
                         text = statusTitle,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontFeatureSettings = "tnum",
-                        ),
+                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
@@ -191,17 +160,16 @@ fun BreathingTranscriptionCard(
                     progress = { animatedProgress },
                     modifier = Modifier.fillMaxWidth(),
                     color = containerAccent,
-                    trackColor = MaterialTheme.colorScheme.outlineVariant,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 )
             } else {
                 LinearWavyProgressIndicator(
                     modifier = Modifier.fillMaxWidth(),
                     color = containerAccent,
-                    trackColor = MaterialTheme.colorScheme.outlineVariant,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 )
             }
 
-            // Soft breathing placeholder lines for the upcoming transcript chunk
             Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Box(
                     modifier = Modifier

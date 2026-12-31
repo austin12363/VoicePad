@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,11 +52,13 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -74,6 +77,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,6 +97,8 @@ import com.voicepad.app.ui.components.SHARED_RECORDER_DOT
 import com.voicepad.app.ui.components.SHARED_RECORDER_SURFACE
 import com.voicepad.app.ui.components.SHARED_RECORDER_TIMER
 import com.voicepad.app.ui.components.SHARED_RECORDER_WAVEFORM
+import com.voicepad.app.ui.components.rememberVoicePadHaptics
+import com.voicepad.app.ui.theme.LocalReducedMotion
 import com.voicepad.app.ui.theme.VoicePadTabularStyles
 import com.voicepad.app.util.formatTimerTenths
 
@@ -108,6 +114,8 @@ fun RecorderScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val reducedMotion = LocalReducedMotion.current
+    val haptics = rememberVoicePadHaptics()
 
     val session by viewModel.sessionState.collectAsStateWithLifecycle()
     val selectedLanguage by viewModel.selectedLanguage.collectAsStateWithLifecycle()
@@ -167,8 +175,6 @@ fun RecorderScreen(
 
     val isSessionActive = session.phase != RecorderPhase.IDLE
 
-    // Only block system back while actively finalizing a save so native Android predictive
-    // back smoothly shrinks this screen right back into the floating Library mini-recorder.
     BackHandler(enabled = isSaving) {}
 
     val taskLabel = if (selectedTask == UserPreferencesRepository.TASK_TRANSLATE) {
@@ -179,6 +185,7 @@ fun RecorderScreen(
     val displayedCodec = if (isSessionActive) session.audioCodec else audioCodec
     val displayedBitrate = if (isSessionActive) session.bitrateKbps else bitrateKbps
     val displayedChannels = if (isSessionActive) session.channelCount else preferredChannels
+    val channelLabel = if (displayedChannels >= 2) "Stereo" else "Mono"
     val normalizedLang = WhisperLanguages.normalizeCode(selectedLanguage)
 
     val boundsSpring = spring<androidx.compose.ui.geometry.Rect>(dampingRatio = 0.84f, stiffness = 380f)
@@ -220,18 +227,26 @@ fun RecorderScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            // Top bar: minimize/back + upper-right language/task pill with quick-pill popover
+            // Top bar: 48dp FilledTonal minimize/close + borderless tonal language popover pill
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                IconButton(
-                    onClick = onMinimizeOrBack,
+                FilledTonalIconButton(
+                    onClick = {
+                        haptics.tap()
+                        onMinimizeOrBack()
+                    },
                     enabled = !isSaving,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         imageVector = if (isSessionActive) {
@@ -240,28 +255,30 @@ fun RecorderScreen(
                             Icons.Rounded.Close
                         },
                         contentDescription = if (isSessionActive) "Minimize to popup" else "Back",
-                        tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
 
                 Box {
                     Surface(
-                        onClick = { showLanguagePopover = true },
+                        onClick = {
+                            haptics.tap()
+                            showLanguagePopover = true
+                        },
                         enabled = !isSaving,
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         shadowElevation = 0.dp,
                         tonalElevation = 0.dp,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                     ) {
                         Row(
-                            modifier = Modifier.padding(start = 13.dp, end = 9.dp, top = 8.dp, bottom = 8.dp),
+                            modifier = Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
                                 text = "${WhisperLanguages.badgeFor(selectedLanguage)} · $taskLabel",
-                                style = VoicePadTabularStyles.monoBadge,
+                                style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -270,7 +287,7 @@ fun RecorderScreen(
                                 imageVector = Icons.Rounded.KeyboardArrowDown,
                                 contentDescription = "Change language or task",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
@@ -281,7 +298,7 @@ fun RecorderScreen(
                         shape = RoundedCornerShape(24.dp),
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         tonalElevation = 0.dp,
-                        shadowElevation = 0.dp,
+                        shadowElevation = 4.dp,
                     ) {
                         Column(
                             modifier = Modifier
@@ -290,9 +307,9 @@ fun RecorderScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text(
-                                text = "LANGUAGE",
-                                style = VoicePadTabularStyles.monoBadge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = "Language",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
                             )
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -303,10 +320,11 @@ fun RecorderScreen(
                                     FilterChip(
                                         selected = isSelected,
                                         onClick = {
+                                            haptics.tap()
                                             viewModel.selectLanguageAndTask(code, selectedTask)
                                         },
                                         shape = CircleShape,
-                                        modifier = Modifier.height(34.dp),
+                                        border = null,
                                         label = {
                                             Text(
                                                 text = label,
@@ -332,13 +350,19 @@ fun RecorderScreen(
                                 tasks.forEachIndexed { idx, (taskCode, label) ->
                                     SegmentedButton(
                                         selected = selectedTask == taskCode,
-                                        onClick = { viewModel.selectLanguageAndTask(selectedLanguage, taskCode) },
+                                        onClick = {
+                                            haptics.tap()
+                                            viewModel.selectLanguageAndTask(selectedLanguage, taskCode)
+                                        },
                                         shape = SegmentedButtonDefaults.itemShape(idx, tasks.size),
+                                        border = BorderStroke(0.dp, Color.Transparent),
                                         icon = {},
                                         colors = SegmentedButtonDefaults.colors(
                                             activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                             activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            activeBorderColor = Color.Transparent,
                                             inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            inactiveBorderColor = Color.Transparent,
                                         ),
                                         label = {
                                             Text(
@@ -368,8 +392,8 @@ fun RecorderScreen(
 
             AnimatedVisibility(
                 visible = !hasMicPermission && session.phase == RecorderPhase.IDLE,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(140)),
+                enter = fadeIn(tween(if (reducedMotion) 0 else 180)),
+                exit = fadeOut(tween(if (reducedMotion) 0 else 140)),
             ) {
                 PermissionNoticeBanner(
                     permissionDenied = permissionDeniedOnce,
@@ -390,8 +414,8 @@ fun RecorderScreen(
 
             AnimatedVisibility(
                 visible = session.errorMessage != null,
-                enter = fadeIn(tween(180)),
-                exit = fadeOut(tween(140)),
+                enter = fadeIn(tween(if (reducedMotion) 0 else 180)),
+                exit = fadeOut(tween(if (reducedMotion) 0 else 140)),
             ) {
                 RecorderErrorBanner(
                     message = session.errorMessage.orEmpty(),
@@ -400,11 +424,12 @@ fun RecorderScreen(
                 )
             }
 
-            // Spacious centered studio waveform canvas (no approx file size pill, no mid-screen chip clutter)
+            // Spacious centered studio stage
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
@@ -414,7 +439,7 @@ fun RecorderScreen(
                     dotModifier = sharedElementModifier(SHARED_RECORDER_DOT),
                 )
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
                     text = formatTimerTenths(session.elapsedMs),
@@ -428,96 +453,68 @@ fun RecorderScreen(
                     modifier = sharedElementModifier(SHARED_RECORDER_TIMER),
                 )
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (displayedChannels >= 2) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerLow
-                        },
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        shadowElevation = 0.dp,
-                        tonalElevation = 0.dp,
-                    ) {
-                        Text(
-                            text = if (displayedChannels >= 2) "STEREO" else "MONO",
-                            style = VoicePadTabularStyles.monoBadge,
-                            color = if (displayedChannels >= 2) {
-                                MaterialTheme.colorScheme.onPrimaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
-                    }
-
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        shadowElevation = 0.dp,
-                        tonalElevation = 0.dp,
-                    ) {
-                        Text(
-                            text = "${displayedCodec.shortLabel} · $displayedBitrate kbps",
-                            style = VoicePadTabularStyles.monoBadge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        )
-                    }
-                }
+                Text(
+                    text = "$channelLabel · ${displayedCodec.shortLabel} $displayedBitrate kbps",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
 
                 Spacer(modifier = Modifier.height(32.dp))
 
-                LiveWaveformVisualizer(
-                    bars = session.liveWaveformBars,
-                    isRecording = session.phase == RecorderPhase.RECORDING,
-                    modifier = sharedElementModifier(SHARED_RECORDER_WAVEFORM)
-                        .fillMaxWidth()
-                        .height(184.dp)
-                        .padding(horizontal = 20.dp),
-                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(28.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
+                ) {
+                    LiveWaveformVisualizer(
+                        bars = session.liveWaveformBars,
+                        isRecording = session.phase == RecorderPhase.RECORDING,
+                        modifier = sharedElementModifier(SHARED_RECORDER_WAVEFORM)
+                            .fillMaxWidth()
+                            .height(188.dp)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                    )
+                }
             }
 
-            // Revamped floating Material 3 Expressive capsule transport dock
+            // Borderless floating capsule transport dock
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(horizontal = 24.dp)
-                    .padding(bottom = 18.dp, top = 8.dp),
+                    .padding(bottom = 20.dp, top = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Surface(
-                    shape = RoundedCornerShape(38.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                    shadowElevation = 0.dp,
+                    shape = RoundedCornerShape(42.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shadowElevation = 4.dp,
                     tonalElevation = 0.dp,
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         val discardEnabled = isSessionActive && !isSaving
                         Surface(
-                            onClick = { showDiscardDialog = true },
+                            onClick = {
+                                haptics.reject()
+                                showDiscardDialog = true
+                            },
                             enabled = discardEnabled,
                             modifier = Modifier.size(56.dp),
                             shape = CircleShape,
                             color = if (discardEnabled) {
                                 MaterialTheme.colorScheme.surfaceContainerLow
                             } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f)
+                                MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.45f)
                             },
                             shadowElevation = 0.dp,
                             tonalElevation = 0.dp,
@@ -539,8 +536,8 @@ fun RecorderScreen(
                         MorphingRecordButton(
                             isRecording = session.phase == RecorderPhase.RECORDING,
                             enabled = !isSaving,
-                            size = 64.dp,
-                            widthWhenActive = 88.dp,
+                            size = 68.dp,
+                            widthWhenActive = 92.dp,
                             onClick = {
                                 if (session.phase == RecorderPhase.IDLE && !hasMicPermission) {
                                     micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -552,14 +549,17 @@ fun RecorderScreen(
 
                         val saveEnabled = isSessionActive && !isSaving
                         Surface(
-                            onClick = viewModel::saveRecording,
+                            onClick = {
+                                haptics.primaryAction()
+                                viewModel.saveRecording()
+                            },
                             enabled = saveEnabled,
-                            modifier = Modifier.height(56.dp),
+                            modifier = Modifier.defaultMinSize(minWidth = 56.dp, minHeight = 56.dp),
                             shape = CircleShape,
                             color = if (saveEnabled) {
                                 MaterialTheme.colorScheme.primaryContainer
                             } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.5f)
+                                MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.45f)
                             },
                             shadowElevation = 0.dp,
                             tonalElevation = 0.dp,
@@ -641,6 +641,7 @@ fun RecorderScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
+                        haptics.reject()
                         showDiscardDialog = false
                         viewModel.discardRecording()
                         onMinimizeOrBack()
@@ -667,7 +668,8 @@ private fun RecorderStatusCaption(
     isSaving: Boolean,
     dotModifier: Modifier = Modifier,
 ) {
-    val dotAlpha = if (phase == RecorderPhase.RECORDING && !isSaving) {
+    val reducedMotion = LocalReducedMotion.current
+    val dotAlpha = if (phase == RecorderPhase.RECORDING && !isSaving && !reducedMotion) {
         val transition = rememberInfiniteTransition(label = "rec_indicator")
         val alpha by transition.animateFloat(
             initialValue = 1f,
@@ -684,10 +686,10 @@ private fun RecorderStatusCaption(
     }
 
     val label = when {
-        isSaving -> "SAVING"
-        phase == RecorderPhase.RECORDING -> "RECORDING"
-        phase == RecorderPhase.PAUSED -> "PAUSED"
-        else -> "READY"
+        isSaving -> "Saving"
+        phase == RecorderPhase.RECORDING -> "Recording"
+        phase == RecorderPhase.PAUSED -> "Paused"
+        else -> "Ready"
     }
 
     Row(
@@ -705,7 +707,7 @@ private fun RecorderStatusCaption(
         }
         Text(
             text = label,
-            style = VoicePadTabularStyles.monoBadge,
+            style = MaterialTheme.typography.titleSmall,
             color = when {
                 phase == RecorderPhase.RECORDING && !isSaving -> MaterialTheme.colorScheme.error
                 phase == RecorderPhase.PAUSED -> MaterialTheme.colorScheme.tertiary
@@ -724,16 +726,15 @@ private fun PermissionNoticeBanner(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -741,7 +742,7 @@ private fun PermissionNoticeBanner(
                 imageVector = Icons.Rounded.MicOff,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(20.dp),
             )
             Text(
                 text = if (permissionDenied) {
@@ -768,7 +769,7 @@ private fun RecorderErrorBanner(
 ) {
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.errorContainer,
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
@@ -776,7 +777,7 @@ private fun RecorderErrorBanner(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -787,7 +788,7 @@ private fun RecorderErrorBanner(
             )
             IconButton(
                 onClick = onDismiss,
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier.size(48.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,

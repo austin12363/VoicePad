@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag name (e.g. v1.3.0)'
+        description: 'Release tag name (e.g. v1.4.0)'
         required: false
-        default: 'v1.3.0'
+        default: 'v1.4.0'
         type: string
 
 permissions:
@@ -59,14 +59,14 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
-            RAW_TAG="${INPUT_TAG_NAME:-v1.3.0}"
+            RAW_TAG="${INPUT_TAG_NAME:-v1.4.0}"
           else
             RAW_TAG="${REF_NAME}"
           fi
           RAW_TAG="${RAW_TAG#"${RAW_TAG%%[![:space:]]*}"}"
           RAW_TAG="${RAW_TAG%"${RAW_TAG##*[![:space:]]}"}"
           if [[ -z "${RAW_TAG}" ]]; then
-            RAW_TAG="v1.3.0"
+            RAW_TAG="v1.4.0"
           fi
           if [[ "${RAW_TAG}" == v* ]]; then
             RELEASE_TAG="${RAW_TAG}"
