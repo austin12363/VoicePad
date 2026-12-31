@@ -1,8 +1,25 @@
 package com.voicepad.app.ui.library
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,22 +43,30 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Deselect
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FabPosition
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -49,54 +74,151 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.voicepad.app.audio.RecorderPhase
 import com.voicepad.app.data.db.RecordingEntity
 import com.voicepad.app.data.db.TranscriptionStatus
 import com.voicepad.app.data.prefs.UserPreferencesRepository
-import com.voicepad.app.ui.components.LanguageBadge
+import com.voicepad.app.model.WhisperLanguages
+import com.voicepad.app.ui.components.LanguageSelectorBottomSheet
+import com.voicepad.app.ui.components.MorphingMiniRecorder
 import com.voicepad.app.ui.components.TranscriptionStatusBadge
 import com.voicepad.app.ui.theme.VoicePadTabularStyles
+import com.voicepad.app.util.ExportUtils
 import com.voicepad.app.util.formatDuration
 import com.voicepad.app.util.formatFileSize
 import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
 @Composable
 fun LibraryScreen(
     viewModel: LibraryViewModel,
-    onOpenRecorder: () -> Unit,
+    onExpandRecorder: () -> Unit,
     onOpenDetail: (String) -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val haptics = LocalHapticFeedback.current
+
     val recordings by viewModel.recordings.collectAsStateWithLifecycle()
     val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val isSearchActive by viewModel.isSearchActive.collectAsStateWithLifecycle()
     val hasLoaded by viewModel.hasLoaded.collectAsStateWithLifecycle()
+    val selectedIds by viewModel.selectedIds.collectAsStateWithLifecycle()
+    val session by viewModel.recordingSession.collectAsStateWithLifecycle()
+    val isSavingRecording by viewModel.isSavingRecording.collectAsStateWithLifecycle()
+    val selectedLanguage by viewModel.selectedLanguage.collectAsStateWithLifecycle()
+    val selectedTask by viewModel.selectedTask.collectAsStateWithLifecycle()
 
-    var pendingDeleteRecording by remember { mutableStateOf<RecordingEntity?>(null) }
+    val isSelectionMode = selectedIds.isNotEmpty()
+    val allSelected = recordings.isNotEmpty() && selectedIds.size == recordings.size
+    val isRecorderActive = session.phase != RecorderPhase.IDLE || isSavingRecording
 
-    BackHandler(enabled = isSearchActive) {
-        viewModel.toggleSearch()
+    var hasMicPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO,
+            ) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    var showPermissionBanner by remember { mutableStateOf(false) }
+    var permissionDeniedOnce by remember { mutableStateOf(false) }
+    var pendingRenameRecording by remember { mutableStateOf<RecordingEntity?>(null) }
+    var pendingDeleteIds by remember { mutableStateOf<Set<String>?>(null) }
+    var showLanguageSheet by remember { mutableStateOf(false) }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasMicPermission = granted
+        if (granted) {
+            permissionDeniedOnce = false
+            showPermissionBanner = false
+            viewModel.startInstantRecording()
+        } else {
+            permissionDeniedOnce = true
+            showPermissionBanner = true
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO,
+                ) == PackageManager.PERMISSION_GRANTED
+                hasMicPermission = granted
+                if (granted) {
+                    permissionDeniedOnce = false
+                    showPermissionBanner = false
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val groupedRecordings = remember(recordings) {
+        LibraryViewModel.groupRecordingsByDate(recordings)
+    }
+
+    BackHandler(enabled = isSelectionMode || isSearchActive) {
+        when {
+            isSelectionMode -> viewModel.clearSelection()
+            isSearchActive -> viewModel.toggleSearch()
+        }
+    }
+
+    val handleStartInstantRecord = {
+        if (hasMicPermission) {
+            showPermissionBanner = false
+            viewModel.startInstantRecording()
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    val shareSelection: (List<RecordingEntity>) -> Unit = { items ->
+        ExportUtils.shareMultipleAudio(context, items).onFailure { error ->
+            Toast.makeText(
+                context,
+                error.message ?: "Unable to share recording.",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
     }
 
     Scaffold(
@@ -104,16 +226,28 @@ fun LibraryScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Column {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        scrolledContainerColor = MaterialTheme.colorScheme.surface,
-                        titleContentColor = MaterialTheme.colorScheme.onSurface,
-                        actionIconContentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    navigationIcon = {
-                        if (isSearchActive) {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = if (isSelectionMode) {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    actionIconContentColor = MaterialTheme.colorScheme.onSurface,
+                ),
+                navigationIcon = {
+                    when {
+                        isSelectionMode -> {
+                            IconButton(onClick = viewModel::clearSelection) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = "Exit selection",
+                                )
+                            }
+                        }
+                        isSearchActive -> {
                             IconButton(onClick = viewModel::toggleSearch) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
@@ -121,15 +255,27 @@ fun LibraryScreen(
                                 )
                             }
                         }
-                    },
-                    title = {
-                        if (isSearchActive) {
+                    }
+                },
+                title = {
+                    when {
+                        isSelectionMode -> {
+                            Text(
+                                text = "${selectedIds.size} selected",
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                maxLines = 1,
+                            )
+                        }
+                        isSearchActive -> {
                             InlineSearchPill(
                                 query = searchQuery,
                                 onQueryChange = viewModel::updateSearchQuery,
                                 onClear = viewModel::clearSearch,
                             )
-                        } else {
+                        }
+                        else -> {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -159,8 +305,29 @@ fun LibraryScreen(
                                 }
                             }
                         }
-                    },
-                    actions = {
+                    }
+                },
+                actions = {
+                    if (isSelectionMode) {
+                        IconButton(
+                            onClick = {
+                                if (allSelected) {
+                                    viewModel.clearSelection()
+                                } else {
+                                    viewModel.selectAll(recordings.map { it.id })
+                                }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = if (allSelected) {
+                                    Icons.Rounded.Deselect
+                                } else {
+                                    Icons.Rounded.SelectAll
+                                },
+                                contentDescription = if (allSelected) "Deselect all" else "Select all",
+                            )
+                        }
+                    } else {
                         if (!isSearchActive) {
                             IconButton(onClick = viewModel::toggleSearch) {
                                 Icon(
@@ -175,21 +342,8 @@ fun LibraryScreen(
                                 contentDescription = "Settings",
                             )
                         }
-                    },
-                )
-                HorizontalDivider(
-                    thickness = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
-            }
-        },
-        floatingActionButtonPosition = FabPosition.Center,
-        floatingActionButton = {
-            RecordPillButton(
-                onClick = onOpenRecorder,
-                modifier = Modifier
-                    .navigationBarsPadding()
-                    .padding(bottom = 8.dp),
+                    }
+                },
             )
         },
     ) { innerPadding ->
@@ -198,66 +352,210 @@ fun LibraryScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            when {
-                !hasLoaded -> Unit
-
-                recordings.isEmpty() -> {
-                    val isSearching = isSearchActive && searchQuery.isNotBlank()
-                    LibraryEmptyState(
-                        isSearchResult = isSearching,
-                        query = searchQuery,
-                        onClearSearch = viewModel::clearSearch,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 32.dp)
-                            .padding(bottom = 88.dp),
+            Column(modifier = Modifier.fillMaxSize()) {
+                AnimatedVisibility(
+                    visible = showPermissionBanner && !hasMicPermission,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(140)),
+                ) {
+                    LibraryNoticeBanner(
+                        icon = Icons.Rounded.MicOff,
+                        message = if (permissionDeniedOnce) {
+                            "Microphone permission is off. Enable it in Settings to record."
+                        } else {
+                            "Allow microphone access to start recording."
+                        },
+                        actionLabel = if (permissionDeniedOnce) "Settings" else "Allow",
+                        onAction = {
+                            if (permissionDeniedOnce) {
+                                val intent = Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", context.packageName, null),
+                                )
+                                context.startActivity(intent)
+                            } else {
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        onDismiss = { showPermissionBanner = false },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                     )
                 }
 
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 120.dp),
-                    ) {
-                        itemsIndexed(
-                            items = recordings,
-                            key = { _, item -> item.id },
-                        ) { index, recording ->
-                            RecordingRow(
-                                recording = recording,
-                                onClick = { onOpenDetail(recording.id) },
-                                onRequestDelete = { pendingDeleteRecording = recording },
-                            )
-                            HorizontalDivider(
-                                modifier = Modifier.padding(
-                                    horizontal = if (index < recordings.lastIndex) 20.dp else 0.dp,
-                                ),
-                                thickness = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant,
-                            )
+                AnimatedVisibility(
+                    visible = session.errorMessage != null,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(140)),
+                ) {
+                    LibraryErrorBanner(
+                        message = session.errorMessage.orEmpty(),
+                        onDismiss = viewModel::clearRecorderError,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                }
+
+                when {
+                    !hasLoaded -> Unit
+
+                    recordings.isEmpty() -> {
+                        val isSearching = isSearchActive && searchQuery.isNotBlank()
+                        LibraryEmptyState(
+                            isSearchResult = isSearching,
+                            query = searchQuery,
+                            onClearSearch = viewModel::clearSearch,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 32.dp)
+                                .padding(bottom = 112.dp),
+                        )
+                    }
+
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(
+                                top = 4.dp,
+                                bottom = if (isRecorderActive) 224.dp else 112.dp,
+                            ),
+                        ) {
+                            groupedRecordings.forEachIndexed { groupIndex, group ->
+                                item(key = "header_${group.bucket.name}") {
+                                    Text(
+                                        text = group.bucket.label,
+                                        style = VoicePadTabularStyles.monoBadge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(
+                                            start = 24.dp,
+                                            end = 24.dp,
+                                            top = if (groupIndex == 0) 8.dp else 18.dp,
+                                            bottom = 8.dp,
+                                        ),
+                                    )
+                                }
+
+                                itemsIndexed(
+                                    items = group.items,
+                                    key = { _, item -> item.id },
+                                ) { itemIndex, recording ->
+                                    val isFirst = itemIndex == 0
+                                    val isLast = itemIndex == group.items.lastIndex
+                                    val isSelected = recording.id in selectedIds
+                                    RecordingGroupCard(
+                                        recording = recording,
+                                        bucket = group.bucket,
+                                        isFirst = isFirst,
+                                        isLast = isLast,
+                                        isSelectionMode = isSelectionMode,
+                                        isSelected = isSelected,
+                                        onClick = {
+                                            if (isSelectionMode) {
+                                                viewModel.toggleSelection(recording.id)
+                                            } else {
+                                                onOpenDetail(recording.id)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            viewModel.enterSelection(recording.id)
+                                        },
+                                        onRename = { pendingRenameRecording = recording },
+                                        onSelect = { viewModel.enterSelection(recording.id) },
+                                        onShare = { shareSelection(listOf(recording)) },
+                                        onDelete = { pendingDeleteIds = setOf(recording.id) },
+                                    )
+                                    if (!isLast) {
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                    }
+                                }
+                            }
                         }
                     }
+                }
+            }
+
+            // Floating bottom layer: Selection Action Dock OR Morphing Mini-Recorder Popup
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(bottom = 12.dp),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                if (isSelectionMode && !isRecorderActive) {
+                    val selectedItems = remember(recordings, selectedIds) {
+                        recordings.filter { it.id in selectedIds }
+                    }
+                    SelectionActionDock(
+                        selectedCount = selectedIds.size,
+                        onRename = {
+                            if (selectedItems.size == 1) {
+                                pendingRenameRecording = selectedItems.first()
+                            }
+                        },
+                        onShare = { shareSelection(selectedItems) },
+                        onDelete = { pendingDeleteIds = selectedIds.toSet() },
+                    )
+                } else {
+                    MorphingMiniRecorder(
+                        session = session,
+                        selectedLanguageCode = selectedLanguage,
+                        isSaving = isSavingRecording,
+                        onStartRecording = handleStartInstantRecord,
+                        onTogglePauseResume = viewModel::togglePauseResume,
+                        onSave = viewModel::saveRecording,
+                        onDiscard = viewModel::discardRecording,
+                        onExpand = onExpandRecorder,
+                        onSelectQuickLanguage = { code ->
+                            viewModel.selectLanguageAndTask(code, selectedTask)
+                        },
+                        onOpenLanguageSheet = { showLanguageSheet = true },
+                    )
                 }
             }
         }
     }
 
-    pendingDeleteRecording?.let { target ->
+    pendingRenameRecording?.let { target ->
+        RenameRecordingDialog(
+            initialTitle = target.title,
+            onConfirm = { newTitle ->
+                pendingRenameRecording = null
+                viewModel.renameRecording(target.id, newTitle)
+            },
+            onDismiss = { pendingRenameRecording = null },
+        )
+    }
+
+    pendingDeleteIds?.let { idsToDelete ->
+        val singleTarget = if (idsToDelete.size == 1) {
+            recordings.firstOrNull { it.id == idsToDelete.first() }
+        } else {
+            null
+        }
         AlertDialog(
-            onDismissRequest = { pendingDeleteRecording = null },
+            onDismissRequest = { pendingDeleteIds = null },
             shape = RoundedCornerShape(28.dp),
             containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             tonalElevation = 0.dp,
             title = {
                 Text(
-                    text = "Delete recording?",
+                    text = if (idsToDelete.size == 1) {
+                        "Delete recording?"
+                    } else {
+                        "Delete ${idsToDelete.size} recordings?"
+                    },
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
             },
             text = {
                 Text(
-                    text = "\"${target.title}\" and its local audio file will be permanently removed from this device.",
+                    text = if (singleTarget != null) {
+                        "\"${singleTarget.title}\" and its local audio file will be permanently removed from this device."
+                    } else {
+                        "The selected recordings and their local audio files will be permanently removed from this device."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -265,24 +563,467 @@ fun LibraryScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val idToDelete = target.id
-                        pendingDeleteRecording = null
-                        viewModel.deleteRecording(idToDelete)
+                        pendingDeleteIds = null
+                        viewModel.deleteRecordings(idsToDelete)
                     },
                 ) {
                     Text(
-                        text = "Delete",
+                        text = if (idsToDelete.size == 1) "Delete" else "Delete All",
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDeleteRecording = null }) {
+                TextButton(onClick = { pendingDeleteIds = null }) {
                     Text(text = "Cancel")
                 }
             },
         )
     }
+
+    if (showLanguageSheet) {
+        LanguageSelectorBottomSheet(
+            selectedLanguageCode = selectedLanguage,
+            selectedTask = selectedTask,
+            onSelect = { code, task ->
+                viewModel.selectLanguageAndTask(code, task)
+                showLanguageSheet = false
+            },
+            onDismiss = { showLanguageSheet = false },
+            showTaskToggle = true,
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RecordingGroupCard(
+    recording: RecordingEntity,
+    bucket: DateBucket,
+    isFirst: Boolean,
+    isLast: Boolean,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onRename: () -> Unit,
+    onSelect: () -> Unit,
+    onShare: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+
+    val topRadius = if (isFirst) 22.dp else 6.dp
+    val bottomRadius = if (isLast) 22.dp else 6.dp
+    val shape = RoundedCornerShape(
+        topStart = topRadius,
+        topEnd = topRadius,
+        bottomStart = bottomRadius,
+        bottomEnd = bottomRadius,
+    )
+
+    val containerColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        animationSpec = tween(160),
+        label = "card_container",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        },
+        animationSpec = tween(160),
+        label = "card_border",
+    )
+
+    val compactTime = remember(recording.createdAtEpochMs, bucket) {
+        formatCompactTimestamp(recording.createdAtEpochMs, bucket)
+    }
+    val hasSnippet = recording.status == TranscriptionStatus.COMPLETED &&
+        recording.fullTranscript.isNotBlank()
+    val hasFailureDetail = recording.status == TranscriptionStatus.FAILED &&
+        !recording.errorMessage.isNullOrBlank()
+    val showStatusBadge = recording.status != TranscriptionStatus.COMPLETED
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clip(shape)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
+        shape = shape,
+        color = containerColor,
+        border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor),
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = 16.dp,
+                    end = if (isSelectionMode) 16.dp else 4.dp,
+                    top = 11.dp,
+                    bottom = 11.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            AnimatedVisibility(
+                visible = isSelectionMode,
+                enter = scaleIn(tween(150)) + fadeIn(tween(120)),
+                exit = scaleOut(tween(120)) + fadeOut(tween(100)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isSelected) {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = "Selected",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                // Row 1: Title + tabular duration + overflow menu
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = recording.title,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = formatDuration(recording.durationMs),
+                        style = VoicePadTabularStyles.scrubberTime,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    if (!isSelectionMode) {
+                        Box {
+                            IconButton(
+                                onClick = { menuExpanded = true },
+                                modifier = Modifier.size(30.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MoreVert,
+                                    contentDescription = "More options",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = menuExpanded,
+                                onDismissRequest = { menuExpanded = false },
+                                shape = RoundedCornerShape(16.dp),
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                tonalElevation = 0.dp,
+                                shadowElevation = 0.dp,
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Rename", style = MaterialTheme.typography.bodyMedium) },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Edit, null, modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onRename()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Select", style = MaterialTheme.typography.bodyMedium) },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.CheckCircleOutline, null, modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onSelect()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Share", style = MaterialTheme.typography.bodyMedium) },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Share, null, modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onShare()
+                                    },
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Delete",
+                                            color = MaterialTheme.colorScheme.error,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onDelete()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Row 2: Single-line transcript preview or failure detail
+                if (hasSnippet) {
+                    Text(
+                        text = recording.fullTranscript.replace('\n', ' ').trim(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(end = if (isSelectionMode) 0.dp else 12.dp),
+                    )
+                } else if (hasFailureDetail) {
+                    Text(
+                        text = recording.errorMessage.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(end = if (isSelectionMode) 0.dp else 12.dp),
+                    )
+                }
+
+                // Row 3: Compact metadata footer (no redundant "• Ready" pill)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = if (isSelectionMode) 0.dp else 12.dp, top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = compactTime,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        maxLines = 1,
+                    )
+                    MetadataDot()
+                    Text(
+                        text = formatFileSize(recording.fileSizeBytes),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        maxLines = 1,
+                    )
+                    Spacer(modifier = Modifier.width(2.dp))
+                    Text(
+                        text = WhisperLanguages.badgeFor(recording.languageCode),
+                        style = VoicePadTabularStyles.monoBadge.copy(fontSize = 10.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                    if (recording.task == UserPreferencesRepository.TASK_TRANSLATE) {
+                        Text(
+                            text = "→EN",
+                            style = VoicePadTabularStyles.monoBadge.copy(fontSize = 10.sp),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                        )
+                    }
+                    if (showStatusBadge) {
+                        Spacer(modifier = Modifier.weight(1f))
+                        TranscriptionStatusBadge(
+                            status = recording.status,
+                            progressChunk = recording.progressChunk,
+                            totalChunks = recording.totalChunks,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectionActionDock(
+    selectedCount: Int,
+    onRename: () -> Unit,
+    onShare: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val canRename = selectedCount == 1
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            TextButton(
+                onClick = onRename,
+                enabled = canRename,
+                shape = CircleShape,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Edit,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(text = "Rename", maxLines = 1)
+            }
+            TextButton(
+                onClick = onShare,
+                shape = CircleShape,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Share,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(text = "Share", maxLines = 1)
+            }
+            TextButton(
+                onClick = onDelete,
+                shape = CircleShape,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Delete",
+                    color = MaterialTheme.colorScheme.error,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RenameRecordingDialog(
+    initialTitle: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var title by rememberSaveable(initialTitle) { mutableStateOf(initialTitle) }
+    val trimmed = title.trim()
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp,
+        title = {
+            Text(
+                text = "Rename recording",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        text = {
+            OutlinedTextField(
+                value = title,
+                onValueChange = { title = it },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                label = { Text("Title") },
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = {
+                        if (trimmed.isNotEmpty()) {
+                            onConfirm(trimmed)
+                        }
+                    },
+                ),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(trimmed) },
+                enabled = trimmed.isNotEmpty(),
+                shape = CircleShape,
+            ) {
+                Text(text = "Save")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                shape = CircleShape,
+            ) {
+                Text(text = "Cancel")
+            }
+        },
+    )
 }
 
 @Composable
@@ -364,169 +1105,95 @@ private fun InlineSearchPill(
 }
 
 @Composable
-private fun RecordingRow(
-    recording: RecordingEntity,
-    onClick: () -> Unit,
-    onRequestDelete: () -> Unit,
+private fun LibraryNoticeBanner(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    message: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+    onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var menuExpanded by remember { mutableStateOf(false) }
-    val formattedDate = remember(recording.createdAtEpochMs) {
-        formatRecordingTimestamp(recording.createdAtEpochMs)
-    }
-    val hasSnippet = recording.status == TranscriptionStatus.COMPLETED &&
-        recording.fullTranscript.isNotBlank()
-    val hasFailureDetail = recording.status == TranscriptionStatus.FAILED &&
-        !recording.errorMessage.isNullOrBlank()
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 16.dp),
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = recording.title,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Box {
-                IconButton(
-                    onClick = { menuExpanded = true },
-                    modifier = Modifier.size(36.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "More options",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    shape = RoundedCornerShape(16.dp),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    tonalElevation = 0.dp,
-                    shadowElevation = 0.dp,
-                ) {
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = "Delete",
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onRequestDelete()
-                        },
-                    )
-                }
-            }
-        }
-
-        // Metadata line: date · duration (tnum) · file size (tnum)
-        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(end = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = formattedDate,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
-            MetadataDot()
-            Text(
-                text = formatDuration(recording.durationMs),
-                style = VoicePadTabularStyles.scrubberTime,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-            MetadataDot()
-            Text(
-                text = formatFileSize(recording.fileSizeBytes),
-                style = VoicePadTabularStyles.monoBadge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-        }
-
-        if (hasSnippet) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Text(
-                text = recording.fullTranscript.replace('\n', ' ').trim(),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(end = 12.dp),
-            )
-        } else if (hasFailureDetail) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(
-                text = recording.errorMessage.orEmpty(),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(end = 12.dp),
-            )
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(end = 12.dp),
+                .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            LanguageBadge(languageCode = recording.languageCode)
-            if (recording.task == UserPreferencesRepository.TASK_TRANSLATE) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp,
-                ) {
-                    Text(
-                        text = "EN",
-                        style = VoicePadTabularStyles.monoBadge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.weight(1f))
-            TranscriptionStatusBadge(
-                status = recording.status,
-                progressChunk = recording.progressChunk,
-                totalChunks = recording.totalChunks,
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(18.dp),
             )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onAction) {
+                Text(text = actionLabel)
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(28.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Dismiss",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryErrorBanner(
+    message: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.errorContainer,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(28.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Dismiss error",
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
         }
     }
 }
@@ -535,44 +1202,9 @@ private fun RecordingRow(
 private fun MetadataDot() {
     Text(
         text = "·",
-        style = MaterialTheme.typography.bodySmall,
+        style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.outline,
     )
-}
-
-@Composable
-private fun RecordPillButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        onClick = onClick,
-        modifier = modifier,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.primary,
-        contentColor = MaterialTheme.colorScheme.onPrimary,
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Mic,
-                contentDescription = null,
-                modifier = Modifier.size(22.dp),
-            )
-            Text(
-                text = "Record",
-                style = MaterialTheme.typography.labelLarge.copy(
-                    letterSpacing = 0.2.sp,
-                ),
-                maxLines = 1,
-            )
-        }
-    }
 }
 
 @Composable
@@ -620,7 +1252,7 @@ private fun LibraryEmptyState(
             text = if (isSearchResult) {
                 "Nothing matched \"$query\" in your titles or transcripts."
             } else {
-                "Tap Record to capture an audio note. Transcriptions run privately on this device."
+                "Tap Record to start capturing immediately. Transcription runs privately on this device."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -647,20 +1279,9 @@ private fun LibraryEmptyState(
     }
 }
 
-private fun formatRecordingTimestamp(epochMs: Long): String {
-    val now = Calendar.getInstance()
-    val target = Calendar.getInstance().apply { timeInMillis = epochMs }
-    val sameYear = now.get(Calendar.YEAR) == target.get(Calendar.YEAR)
-    val sameDay = sameYear && now.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR)
-    val yesterday = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
-    val isYesterday = yesterday.get(Calendar.YEAR) == target.get(Calendar.YEAR) &&
-        yesterday.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR)
-
-    val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
-    return when {
-        sameDay -> "Today · ${timeFormat.format(Date(epochMs))}"
-        isYesterday -> "Yesterday · ${timeFormat.format(Date(epochMs))}"
-        sameYear -> SimpleDateFormat("MMM d · HH:mm", Locale.getDefault()).format(Date(epochMs))
-        else -> SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(epochMs))
-    }
+private fun formatCompactTimestamp(epochMs: Long, bucket: DateBucket): String = when (bucket) {
+    DateBucket.TODAY, DateBucket.YESTERDAY ->
+        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(epochMs))
+    DateBucket.EARLIER ->
+        SimpleDateFormat("MMM d", Locale.getDefault()).format(Date(epochMs))
 }

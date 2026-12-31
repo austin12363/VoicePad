@@ -3,7 +3,9 @@ package com.voicepad.app
 import android.app.Application
 import android.content.ComponentCallbacks2
 import com.voicepad.app.di.AppContainer
+import com.voicepad.app.model.ModelConfig
 import com.voicepad.app.speech.SpeechRuntimeDependencies
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,23 +30,26 @@ class VoicePadApplication : Application() {
                 SpeechRuntimeDependencies.recordingRepository = app.appContainer.recordingRepository
                 SpeechRuntimeDependencies.modelManager = app.appContainer.modelManager
                 SpeechRuntimeDependencies.whisperEngine = app.appContainer.whisperEngine
-                SpeechRuntimeDependencies.transcriptCleanerEngine =
-                    app.appContainer.transcriptCleanerEngine
             }
         }
         SpeechRuntimeDependencies.recordingRepository = container.recordingRepository
         SpeechRuntimeDependencies.modelManager = container.modelManager
         SpeechRuntimeDependencies.whisperEngine = container.whisperEngine
-        SpeechRuntimeDependencies.transcriptCleanerEngine = container.transcriptCleanerEngine
+
+        applicationScope.launch(Dispatchers.IO) {
+            runCatching {
+                val legacyDir = File(filesDir, ModelConfig.LEGACY_CLEANUP_MODEL_DIR_NAME)
+                if (legacyDir.exists()) {
+                    legacyDir.deleteRecursively()
+                }
+            }
+        }
 
         applicationScope.launch {
             runCatching {
                 val prefs = container.userPreferencesRepository.preferencesFlow.first()
                 container.modelManager.setActiveVariant(
                     prefs.resolvedWhisperVariant(container.deviceCapabilities),
-                )
-                container.modelManager.setActiveCleanupModel(
-                    prefs.resolvedCleanupModel(container.deviceCapabilities),
                 )
             }
         }
@@ -54,18 +59,13 @@ class VoicePadApplication : Application() {
         super.onTrimMemory(level)
         if (!::appContainer.isInitialized) return
         @Suppress("DEPRECATION")
-        val releaseCleaner = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
-        @Suppress("DEPRECATION")
-        val releaseWhisper = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        val releaseWhisper = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ||
+            level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
 
-        if (releaseCleaner || releaseWhisper) {
+        if (releaseWhisper) {
             applicationScope.launch {
-                if (releaseCleaner) {
-                    runCatching { appContainer.transcriptCleanerEngine.release() }
-                }
-                if (releaseWhisper) {
-                    runCatching { appContainer.whisperEngine.release() }
-                }
+                runCatching { appContainer.whisperEngine.release() }
             }
         }
     }
@@ -74,7 +74,6 @@ class VoicePadApplication : Application() {
         super.onLowMemory()
         if (!::appContainer.isInitialized) return
         applicationScope.launch {
-            runCatching { appContainer.transcriptCleanerEngine.release() }
             runCatching { appContainer.whisperEngine.release() }
         }
     }

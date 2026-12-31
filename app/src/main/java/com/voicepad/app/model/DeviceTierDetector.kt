@@ -46,18 +46,12 @@ data class DeviceCapabilities(
     val isFlagshipSoc: Boolean,
     val recommendedAsrModel: WhisperModelVariant,
     val recommendedThreads: Int,
-    val defaultCleanupLlmEnabled: Boolean,
-    val allowedCleanupModels: List<CleanupLlmModel>,
-    val defaultCleanupModel: CleanupLlmModel?,
 ) {
     val totalRamGb: Double
         get() = totalMemBytes.coerceAtLeast(0L).toDouble() / 1_000_000_000.0
 
     val availRamGb: Double
         get() = availMemBytes.coerceAtLeast(0L).toDouble() / 1_000_000_000.0
-
-    val isCleanupLlmSupported: Boolean
-        get() = allowedCleanupModels.isNotEmpty()
 
     fun formattedRamLabel(): String {
         if (totalMemBytes <= 0L) return "Unknown RAM"
@@ -129,9 +123,8 @@ data class DeviceCapabilities(
 }
 
 /**
- * Runtime hardware classifier that assigns devices into 3 adaptive ASR and
- * Stage 2 cleanup LLM tiers using [ActivityManager.MemoryInfo], CPU cores,
- * [Build.SOC_MODEL], and [Build.SUPPORTED_ABIS].
+ * Runtime hardware classifier that assigns devices into 3 adaptive Whisper ASR tiers
+ * using [ActivityManager.MemoryInfo], CPU cores, [Build.SOC_MODEL], and [Build.SUPPORTED_ABIS].
  */
 object DeviceTierDetector {
     /**
@@ -141,8 +134,6 @@ object DeviceTierDetector {
      */
     const val TIER1_MIN_TOTAL_MEM_BYTES: Long = 10_000_000_000L
     const val TIER2_MIN_TOTAL_MEM_BYTES: Long = 6_000_000_000L
-    const val TIER2_CLEANUP_MIN_AVAIL_MEM_BYTES: Long = 2_500_000_000L
-    const val UNLOAD_ASR_THRESHOLD_AVAIL_MEM_BYTES: Long = 3_500_000_000L
     private const val ENTRY_STRICT_TWO_THREAD_MEM_BYTES: Long = 4_000_000_000L
 
     private val FLAGSHIP_SOC_REGEX = Regex(
@@ -204,17 +195,6 @@ object DeviceTierDetector {
         )
     }
 
-    fun currentAvailableMemBytes(context: Context): Long = runCatching {
-        val am = context.applicationContext.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-        val info = ActivityManager.MemoryInfo()
-        if (am != null) {
-            am.getMemoryInfo(info)
-            info.availMem.coerceAtLeast(0L)
-        } else {
-            0L
-        }
-    }.getOrDefault(0L)
-
     fun classify(
         totalMemBytes: Long,
         availMemBytes: Long,
@@ -254,9 +234,6 @@ object DeviceTierDetector {
                 isFlagshipSoc = flagshipSoc,
                 recommendedAsrModel = WhisperModelVariant.LARGE_V3_TURBO,
                 recommendedThreads = (safeCores - 2).coerceIn(4, 6),
-                defaultCleanupLlmEnabled = true,
-                allowedCleanupModels = CleanupLlmModel.entries,
-                defaultCleanupModel = CleanupLlmModel.QWEN25_3B_Q4_K_M,
             )
 
             isTier2 -> DeviceCapabilities(
@@ -271,11 +248,6 @@ object DeviceTierDetector {
                 isFlagshipSoc = flagshipSoc,
                 recommendedAsrModel = WhisperModelVariant.SMALL,
                 recommendedThreads = safeCores.coerceAtMost(4).coerceAtLeast(2),
-                defaultCleanupLlmEnabled = false,
-                allowedCleanupModels = CleanupLlmModel.entries.filter {
-                    it.minTier != DeviceTier.ULTRA_FLAGSHIP
-                },
-                defaultCleanupModel = CleanupLlmModel.QWEN3_1_7B_Q4_K_M,
             )
 
             else -> DeviceCapabilities(
@@ -294,9 +266,6 @@ object DeviceTierDetector {
                 } else {
                     (safeCores / 2).coerceIn(2, 4)
                 },
-                defaultCleanupLlmEnabled = false,
-                allowedCleanupModels = emptyList(),
-                defaultCleanupModel = null,
             )
         }
     }

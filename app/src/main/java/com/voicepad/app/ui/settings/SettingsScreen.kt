@@ -25,7 +25,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -78,8 +77,6 @@ import com.voicepad.app.BuildConfig
 import com.voicepad.app.audio.AudioCodec
 import com.voicepad.app.data.prefs.ThemeMode
 import com.voicepad.app.data.prefs.UserPreferencesRepository
-import com.voicepad.app.model.CleanupLlmModel
-import com.voicepad.app.model.CleanupModelDownloadState
 import com.voicepad.app.model.DeviceCapabilities
 import com.voicepad.app.model.DeviceTier
 import com.voicepad.app.model.IntegrityReport
@@ -103,11 +100,8 @@ fun SettingsScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showLanguageSheet by rememberSaveable { mutableStateOf(false) }
     var showRedownloadDialog by rememberSaveable { mutableStateOf(false) }
-    var showCleanupRedownloadDialog by rememberSaveable { mutableStateOf(false) }
-    var showCleanupDeleteDialog by rememberSaveable { mutableStateOf(false) }
     var showCustomBitrateDialog by rememberSaveable { mutableStateOf(false) }
     var pendingModelSwitch by remember { mutableStateOf<WhisperModelVariant?>(null) }
-    var pendingCleanupSwitch by remember { mutableStateOf<CleanupLlmModel?>(null) }
 
     val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val canEnableAmoled = uiState.preferences.themeMode != ThemeMode.LIGHT
@@ -462,35 +456,6 @@ fun SettingsScreen(
                 )
             }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        viewModel.setLiveTranscriptionEnabled(!uiState.preferences.liveTranscriptionEnabled)
-                    }
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Live real-time transcription",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "Transcribe speech live while recording with per-phrase language switching",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = uiState.preferences.liveTranscriptionEnabled,
-                    onCheckedChange = viewModel::setLiveTranscriptionEnabled,
-                )
-            }
-
             SectionDivider()
 
             // Offline AI Model Section (ASR)
@@ -518,37 +483,6 @@ fun SettingsScreen(
                 onDismissReport = viewModel::dismissIntegrityReport,
             )
 
-            // Optional Stage 2 Cleanup LLM Section (Hidden on Tier 3 Entry / Low-RAM)
-            if (capabilities?.isCleanupLlmSupported == true) {
-                SectionDivider()
-                SectionLabel(text = "ON-DEVICE TRANSCRIPT CLEANUP (STAGE 2)")
-
-                CleanupLlmSettingsSection(
-                    capabilities = capabilities,
-                    enabled = uiState.cleanupLlmEnabled,
-                    activeModel = uiState.activeCleanupModel,
-                    downloadedModels = uiState.downloadedCleanupModels,
-                    downloadState = uiState.cleanupDownloadState,
-                    storageBytes = uiState.cleanupStorageBytes,
-                    unusedStorageBytes = uiState.unusedCleanupStorageBytes,
-                    isVerifyingIntegrity = uiState.isVerifyingCleanupIntegrity,
-                    integrityReport = uiState.cleanupIntegrityReport,
-                    onToggleEnabled = viewModel::setCleanupLlmEnabled,
-                    onRequestSelectModel = { model ->
-                        if (model != uiState.activeCleanupModel) {
-                            pendingCleanupSwitch = model
-                        }
-                    },
-                    onDownload = { viewModel.downloadOrRedownloadCleanupModel(forceRedownload = false) },
-                    onRequestRedownload = { showCleanupRedownloadDialog = true },
-                    onCancelDownload = viewModel::cancelCleanupDownload,
-                    onVerifyIntegrity = viewModel::verifyCleanupIntegrity,
-                    onRequestDelete = { showCleanupDeleteDialog = true },
-                    onDeleteUnused = viewModel::deleteUnusedCleanupModels,
-                    onDismissReport = viewModel::dismissCleanupIntegrityReport,
-                )
-            }
-
             SectionDivider()
 
             // About Section
@@ -566,7 +500,7 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "100% Offline · sherpa-onnx · llama.cpp · Opus / AAC / MP3",
+                    text = "100% Offline · sherpa-onnx · Opus / AAC / MP3",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -693,57 +627,6 @@ fun SettingsScreen(
         )
     }
 
-    val cleanupSwitchTarget = pendingCleanupSwitch
-    if (cleanupSwitchTarget != null) {
-        val isDownloaded = cleanupSwitchTarget in uiState.downloadedCleanupModels
-        AlertDialog(
-            onDismissRequest = { pendingCleanupSwitch = null },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(28.dp),
-            tonalElevation = 0.dp,
-            title = {
-                Text(
-                    text = if (isDownloaded) {
-                        "Switch to ${cleanupSwitchTarget.shortLabel}?"
-                    } else {
-                        "Download ${cleanupSwitchTarget.shortLabel}?"
-                    },
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-            },
-            text = {
-                Text(
-                    text = if (isDownloaded) {
-                        "${cleanupSwitchTarget.displayName} is already downloaded and ready for Stage 2 cleanup."
-                    } else {
-                        "Downloads ${formatFileSize(cleanupSwitchTarget.fileSpec.expectedBytes)} (~${formatFileSize(cleanupSwitchTarget.estimatedRamBytes)} estimated RAM) with SHA-256 verification for on-device transcript formatting."
-                    },
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        pendingCleanupSwitch = null
-                        viewModel.selectCleanupModel(cleanupSwitchTarget, startDownloadIfMissing = true)
-                    },
-                    shape = CircleShape,
-                ) {
-                    Text(text = if (isDownloaded) "Switch" else "Switch & Download")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { pendingCleanupSwitch = null },
-                    shape = CircleShape,
-                ) {
-                    Text(text = "Cancel")
-                }
-            },
-        )
-    }
-
     if (showRedownloadDialog) {
         AlertDialog(
             onDismissRequest = { showRedownloadDialog = false },
@@ -776,91 +659,6 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(
                     onClick = { showRedownloadDialog = false },
-                    shape = CircleShape,
-                ) {
-                    Text(text = "Cancel")
-                }
-            },
-        )
-    }
-
-    val activeCleanupModel = uiState.activeCleanupModel
-    if (showCleanupRedownloadDialog && activeCleanupModel != null) {
-        AlertDialog(
-            onDismissRequest = { showCleanupRedownloadDialog = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(28.dp),
-            title = {
-                Text(
-                    text = "Re-download cleanup model?",
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-            },
-            text = {
-                Text(
-                    text = "This removes ${activeCleanupModel.displayName} and downloads ${formatFileSize(activeCleanupModel.fileSpec.expectedBytes)} again with SHA-256 verification.",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showCleanupRedownloadDialog = false
-                        viewModel.downloadOrRedownloadCleanupModel(forceRedownload = true)
-                    },
-                    shape = CircleShape,
-                ) {
-                    Text(text = "Re-download")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showCleanupRedownloadDialog = false },
-                    shape = CircleShape,
-                ) {
-                    Text(text = "Cancel")
-                }
-            },
-        )
-    }
-
-    if (showCleanupDeleteDialog && activeCleanupModel != null) {
-        AlertDialog(
-            onDismissRequest = { showCleanupDeleteDialog = false },
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = RoundedCornerShape(28.dp),
-            title = {
-                Text(
-                    text = "Delete cleanup model?",
-                    style = MaterialTheme.typography.headlineSmall,
-                )
-            },
-            text = {
-                Text(
-                    text = "Removes ${activeCleanupModel.displayName} (${formatFileSize(uiState.cleanupStorageBytes)}) from this device. Raw Whisper transcripts will still work normally.",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showCleanupDeleteDialog = false
-                        viewModel.deleteActiveCleanupModel()
-                    },
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                ) {
-                    Text(text = "Delete")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showCleanupDeleteDialog = false },
                     shape = CircleShape,
                 ) {
                     Text(text = "Cancel")
@@ -936,12 +734,7 @@ private fun DeviceCapabilityCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "Auto-recommended: ${capabilities.recommendedAsrModel.shortLabel} · " +
-                    when (capabilities.tier) {
-                        DeviceTier.ULTRA_FLAGSHIP -> "Stage 2 AI cleanup enabled by default"
-                        DeviceTier.MID_RANGE -> "Optional lightweight 1.5B–1.7B cleanup (> 2.5 GB free RAM)"
-                        DeviceTier.ENTRY_LOW_RAM -> "Local cleanup LLM hidden to prevent OOM kills"
-                    },
+                text = "Auto-recommended: ${capabilities.recommendedAsrModel.shortLabel} (${capabilities.recommendedThreads} threads)",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1104,7 +897,6 @@ private fun ModelSettingsSection(
             DeviceCapabilityCard(capabilities = capabilities)
         }
 
-        // Model tier selector cards (all 3 tiers selectable with override warnings)
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             WhisperModelVariant.entries.forEach { variant ->
                 val isActive = variant == activeVariant
@@ -1454,433 +1246,6 @@ private fun SettingsModelVariantCard(
                         contentColor = MaterialTheme.colorScheme.onErrorContainer,
                     )
                     ModelHeadroomStatus.SAFE -> Unit
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CleanupLlmSettingsSection(
-    capabilities: DeviceCapabilities,
-    enabled: Boolean,
-    activeModel: CleanupLlmModel?,
-    downloadedModels: Set<CleanupLlmModel>,
-    downloadState: CleanupModelDownloadState,
-    storageBytes: Long,
-    unusedStorageBytes: Long,
-    isVerifyingIntegrity: Boolean,
-    integrityReport: IntegrityReport?,
-    onToggleEnabled: (Boolean) -> Unit,
-    onRequestSelectModel: (CleanupLlmModel) -> Unit,
-    onDownload: () -> Unit,
-    onRequestRedownload: () -> Unit,
-    onCancelDownload: () -> Unit,
-    onVerifyIntegrity: () -> Unit,
-    onRequestDelete: () -> Unit,
-    onDeleteUnused: () -> Unit,
-    onDismissReport: () -> Unit,
-) {
-    val isDownloading = downloadState is CleanupModelDownloadState.Downloading
-    val isVerifyingDownload = downloadState is CleanupModelDownloadState.Verifying
-    val isBusy = isDownloading || isVerifyingDownload
-    val activePresent = activeModel != null && activeModel in downloadedModels
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onToggleEnabled(!enabled) },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.AutoFixHigh,
-                contentDescription = null,
-                tint = if (enabled) {
-                    MaterialTheme.colorScheme.primary
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                modifier = Modifier.size(22.dp),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "AI transcript cleanup (Wispr-style)",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "Punctuation, filler removal & self-correction while keeping Taglish intact",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Switch(
-                checked = enabled,
-                onCheckedChange = onToggleEnabled,
-            )
-        }
-
-        if (capabilities.tier == DeviceTier.MID_RANGE) {
-            Text(
-                text = "Requires > 2.5 GB available RAM at runtime; Whisper unloads before cleanup runs to prevent OOM kills.",
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            capabilities.allowedCleanupModels.forEach { model ->
-                val isSelected = model == activeModel
-                val isDownloaded = model in downloadedModels
-                val isRecommended = model == capabilities.defaultCleanupModel
-                CleanupModelCard(
-                    model = model,
-                    isSelected = isSelected,
-                    isDownloaded = isDownloaded,
-                    isRecommended = isRecommended,
-                    enabled = !isSelected && !isBusy,
-                    onClick = { onRequestSelectModel(model) },
-                )
-            }
-        }
-
-        if (activeModel != null) {
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = activeModel.shortLabel,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = when (downloadState) {
-                            is CleanupModelDownloadState.Downloading -> "Downloading ${downloadState.model.shortLabel}…"
-                            is CleanupModelDownloadState.Verifying -> "Verifying ${downloadState.model.fileSpec.fileName}"
-                            is CleanupModelDownloadState.Error -> "Download failed"
-                            is CleanupModelDownloadState.Ready -> if (activePresent) "Ready on device" else "Not downloaded"
-                            CleanupModelDownloadState.Idle -> if (activePresent) "Ready on device" else "Not downloaded (raw transcript used)"
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp,
-                ) {
-                    Text(
-                        text = formatFileSize(storageBytes),
-                        style = VoicePadTabularStyles.monoBadge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    )
-                }
-            }
-
-            if (downloadState is CleanupModelDownloadState.Downloading) {
-                val safeTotal = downloadState.totalBytes.coerceAtLeast(1L)
-                val fraction = (downloadState.downloadedBytes.toFloat() / safeTotal.toFloat())
-                    .coerceIn(0f, 1f)
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = formatMbProgress(downloadState.downloadedBytes, downloadState.totalBytes),
-                            style = VoicePadTabularStyles.scrubberTime,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                        TextButton(onClick = onCancelDownload) {
-                            Text(text = "Cancel")
-                        }
-                    }
-                    LinearWavyProgressIndicator(
-                        progress = { fraction },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    )
-                    if (downloadState.usingFallback) {
-                        Text(
-                            text = "Using Hugging Face mirror",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.tertiary,
-                        )
-                    }
-                }
-            } else if (downloadState is CleanupModelDownloadState.Verifying) {
-                LinearWavyProgressIndicator(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                )
-            } else if (downloadState is CleanupModelDownloadState.Error) {
-                Text(
-                    text = downloadState.message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-
-            if (integrityReport != null) {
-                IntegrityReportPanel(
-                    report = integrityReport,
-                    onDismiss = onDismissReport,
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (activePresent) {
-                    OutlinedButton(
-                        onClick = onVerifyIntegrity,
-                        enabled = !isVerifyingIntegrity && !isBusy,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        if (isVerifyingIntegrity) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.VerifiedUser,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isVerifyingIntegrity) "Checking..." else "Verify",
-                            maxLines = 1,
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = onRequestRedownload,
-                        enabled = !isVerifyingIntegrity && !isBusy,
-                        shape = CircleShape,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(text = "Re-download", maxLines = 1)
-                    }
-                } else {
-                    Button(
-                        onClick = onDownload,
-                        enabled = !isBusy,
-                        shape = CircleShape,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Download,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Download ${activeModel.shortLabel} (${formatFileSize(activeModel.fileSpec.expectedBytes)})",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-
-            if (activePresent && !isBusy) {
-                TextButton(
-                    onClick = onRequestDelete,
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error,
-                    ),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(text = "Delete ${activeModel.shortLabel} (${formatFileSize(storageBytes)})")
-                }
-            }
-
-            if (unusedStorageBytes > 0L && !isBusy) {
-                Surface(
-                    onClick = onDeleteUnused,
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shadowElevation = 0.dp,
-                    tonalElevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = "Free unused cleanup models (${formatFileSize(unusedStorageBytes)})",
-                            style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun CleanupModelCard(
-    model: CleanupLlmModel,
-    isSelected: Boolean,
-    isDownloaded: Boolean,
-    isRecommended: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = if (isSelected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        border = BorderStroke(
-            width = if (isSelected) 1.5.dp else 1.dp,
-            color = if (isSelected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            },
-        ),
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = "Selected",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
-                    Text(
-                        text = model.displayName,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = formatFileSize(model.fileSpec.expectedBytes),
-                    style = VoicePadTabularStyles.monoBadge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-            }
-
-            Text(
-                text = model.tagline,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                PillBadge(
-                    text = when {
-                        isSelected && isDownloaded -> "SELECTED · READY"
-                        isSelected -> "SELECTED"
-                        isDownloaded -> "DOWNLOADED"
-                        else -> "TAP TO DOWNLOAD"
-                    },
-                    containerColor = if (isSelected) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                    },
-                    contentColor = if (isSelected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-                PillBadge(
-                    text = "~${formatFileSize(model.estimatedRamBytes)} RAM",
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                if (isRecommended) {
-                    PillBadge(
-                        text = "RECOMMENDED",
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
                 }
             }
         }

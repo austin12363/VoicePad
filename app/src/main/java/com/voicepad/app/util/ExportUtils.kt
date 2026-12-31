@@ -70,6 +70,39 @@ object ExportUtils {
         recording: RecordingEntity,
     ): Result<Unit> = shareAudio(context, recording)
 
+    fun shareMultipleAudio(
+        context: Context,
+        recordings: List<RecordingEntity>,
+    ): Result<Unit> = runCatching {
+        if (recordings.isEmpty()) error("No recordings selected to share.")
+        if (recordings.size == 1) {
+            return shareAudio(context, recordings.first())
+        }
+
+        val authority = "${context.packageName}$FILE_PROVIDER_SUFFIX"
+        val uris = ArrayList<Uri>(recordings.size)
+        recordings.forEach { recording ->
+            val audioFile = File(recording.filePath)
+            if (audioFile.exists() && audioFile.isFile) {
+                uris.add(FileProvider.getUriForFile(context, authority, audioFile))
+            }
+        }
+        if (uris.isEmpty()) error("Selected audio files could not be found on device.")
+
+        val shareIntent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "audio/*"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(shareIntent, "Share ${uris.size} recordings").apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        context.startActivity(chooser)
+    }
+
     fun defaultExportTxtFileName(title: String): String =
         "VoicePad_${sanitizeFileName(title)}.txt"
 

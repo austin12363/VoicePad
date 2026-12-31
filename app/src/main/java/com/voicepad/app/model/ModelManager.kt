@@ -34,23 +34,8 @@ class ModelManager internal constructor(
     )
     val downloadState: StateFlow<ModelDownloadState> = _downloadState.asStateFlow()
 
-    private val _activeCleanupModel = MutableStateFlow(deviceCapabilities.defaultCleanupModel)
-    val activeCleanupModelFlow: StateFlow<CleanupLlmModel?> = _activeCleanupModel.asStateFlow()
-    val activeCleanupModel: CleanupLlmModel?
-        get() = _activeCleanupModel.value
-
-    private val _cleanupDownloadState = MutableStateFlow<CleanupModelDownloadState>(
-        initialCleanupDownloadState(deviceCapabilities.defaultCleanupModel),
-    )
-    val cleanupDownloadState: StateFlow<CleanupModelDownloadState> =
-        _cleanupDownloadState.asStateFlow()
-
     internal fun updateDownloadState(state: ModelDownloadState) {
         _downloadState.value = state
-    }
-
-    internal fun updateCleanupDownloadState(state: CleanupModelDownloadState) {
-        _cleanupDownloadState.value = state
     }
 
     fun headroomFor(variant: WhisperModelVariant): ModelHeadroomStatus =
@@ -58,9 +43,6 @@ class ModelManager internal constructor(
 
     fun warningMessageFor(variant: WhisperModelVariant): String? =
         deviceCapabilities.warningMessageFor(variant)
-
-    fun isCleanupModelAllowed(model: CleanupLlmModel): Boolean =
-        model in deviceCapabilities.allowedCleanupModels
 
     fun setActiveVariant(variant: WhisperModelVariant) {
         val previous = _activeVariant.value
@@ -77,34 +59,11 @@ class ModelManager internal constructor(
         }
     }
 
-    fun setActiveCleanupModel(model: CleanupLlmModel?): Boolean {
-        if (model != null && !isCleanupModelAllowed(model)) {
-            return false
-        }
-        val previous = _activeCleanupModel.value
-        _activeCleanupModel.value = model
-        if (previous != model) {
-            val current = _cleanupDownloadState.value
-            if (
-                current !is CleanupModelDownloadState.Downloading &&
-                current !is CleanupModelDownloadState.Verifying
-            ) {
-                _cleanupDownloadState.value = initialCleanupDownloadState(model)
-            }
-        }
-        return true
-    }
-
     fun areModelsPresent(variant: WhisperModelVariant = activeVariant): Boolean =
         variant.requiredFiles.all { spec ->
             val file = ModelConfig.modelFile(appContext, spec, variant)
             file.isFile && file.length() == spec.expectedBytes
         }
-
-    fun isCleanupModelPresent(model: CleanupLlmModel): Boolean {
-        val file = ModelConfig.cleanupModelFile(appContext, model)
-        return file.isFile && file.length() == model.fileSpec.expectedBytes
-    }
 
     suspend fun verifyModelsIntegrity(
         variant: WhisperModelVariant = activeVariant,
@@ -133,30 +92,6 @@ class ModelManager internal constructor(
         report
     }
 
-    suspend fun verifyCleanupModelIntegrity(model: CleanupLlmModel): IntegrityReport =
-        withContext(Dispatchers.IO) {
-            val status = verifySingleFile(
-                file = ModelConfig.cleanupModelFile(appContext, model),
-                spec = model.fileSpec,
-            )
-            val report = IntegrityReport(listOf(status))
-            val current = _cleanupDownloadState.value
-            if (
-                model == activeCleanupModel &&
-                current !is CleanupModelDownloadState.Downloading &&
-                current !is CleanupModelDownloadState.Verifying
-            ) {
-                _cleanupDownloadState.value = if (report.allValid) {
-                    CleanupModelDownloadState.Ready(model)
-                } else if (current is CleanupModelDownloadState.Ready) {
-                    CleanupModelDownloadState.Idle
-                } else {
-                    current
-                }
-            }
-            report
-        }
-
     fun currentStorageBytes(variant: WhisperModelVariant = activeVariant): Long {
         val dir = ModelConfig.modelDir(appContext, variant)
         if (!dir.isDirectory) return 0L
@@ -170,22 +105,6 @@ class ModelManager internal constructor(
         WhisperModelVariant.entries
             .filter { it != keepVariant }
             .sumOf { currentStorageBytes(it) }
-
-    fun cleanupModelStorageBytes(model: CleanupLlmModel): Long {
-        val file = ModelConfig.cleanupModelFile(appContext, model)
-        val part = ModelConfig.cleanupPartFile(appContext, model)
-        val fileLen = if (file.isFile) file.length() else 0L
-        val partLen = if (part.isFile) part.length() else 0L
-        return fileLen + partLen
-    }
-
-    fun totalCleanupStorageBytes(): Long =
-        CleanupLlmModel.entries.sumOf { cleanupModelStorageBytes(it) }
-
-    fun unusedCleanupModelsStorageBytes(keepModel: CleanupLlmModel? = activeCleanupModel): Long =
-        CleanupLlmModel.entries
-            .filter { it != keepModel }
-            .sumOf { cleanupModelStorageBytes(it) }
 
     suspend fun deleteModels(variant: WhisperModelVariant = activeVariant) =
         withContext(Dispatchers.IO) {
@@ -203,28 +122,6 @@ class ModelManager internal constructor(
             WhisperModelVariant.entries
                 .filter { it != keepVariant }
                 .forEach { deleteVariantFiles(it) }
-        }
-
-    suspend fun deleteCleanupModel(model: CleanupLlmModel) =
-        withContext(Dispatchers.IO) {
-            if (model == activeCleanupModel) {
-                CleanupModelDownloadWorker.cancel(appContext)
-            }
-            ModelConfig.cleanupModelFile(appContext, model).delete()
-            ModelConfig.cleanupPartFile(appContext, model).delete()
-            if (model == activeCleanupModel) {
-                _cleanupDownloadState.value = CleanupModelDownloadState.Idle
-            }
-        }
-
-    suspend fun deleteUnusedCleanupModels(keepModel: CleanupLlmModel? = activeCleanupModel) =
-        withContext(Dispatchers.IO) {
-            CleanupLlmModel.entries
-                .filter { it != keepModel }
-                .forEach { model ->
-                    ModelConfig.cleanupModelFile(appContext, model).delete()
-                    ModelConfig.cleanupPartFile(appContext, model).delete()
-                }
         }
 
     private fun deleteVariantFiles(variant: WhisperModelVariant) {
@@ -260,31 +157,6 @@ class ModelManager internal constructor(
         }
     }
 
-    fun enqueueCleanupModelDownload(
-        model: CleanupLlmModel,
-        forceRedownload: Boolean = false,
-    ) {
-        if (!isCleanupModelAllowed(model)) {
-            _cleanupDownloadState.value = CleanupModelDownloadState.Error(
-                "${model.displayName} is not supported on ${deviceCapabilities.tier.displayName} devices " +
-                    "(${deviceCapabilities.formattedRamLabel()}).",
-            )
-            return
-        }
-        val switchingModel = _activeCleanupModel.value != model
-        _activeCleanupModel.value = model
-        CleanupModelDownloadWorker.enqueue(
-            context = appContext,
-            model = model,
-            forceRedownload = forceRedownload || switchingModel,
-        )
-    }
-
-    fun cancelCleanupModelDownload() {
-        CleanupModelDownloadWorker.cancel(appContext)
-        _cleanupDownloadState.value = initialCleanupDownloadState(activeCleanupModel)
-    }
-
     fun computeSha256(file: File): String = sha256Hex(file)
 
     private fun verifySingleFile(file: File, spec: ModelFileSpec): FileIntegrityStatus {
@@ -304,13 +176,6 @@ class ModelManager internal constructor(
             actualBytes = actualBytes,
         )
     }
-
-    private fun initialCleanupDownloadState(model: CleanupLlmModel?): CleanupModelDownloadState =
-        if (model != null && isCleanupModelPresent(model)) {
-            CleanupModelDownloadState.Ready(model)
-        } else {
-            CleanupModelDownloadState.Idle
-        }
 
     companion object {
         private const val HASH_BUFFER_BYTES = 64 * 1024

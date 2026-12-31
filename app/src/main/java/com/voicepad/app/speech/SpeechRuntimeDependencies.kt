@@ -10,7 +10,6 @@ object SpeechRuntimeDependencies {
     @Volatile var recordingRepository: RecordingRepository? = null
     @Volatile var whisperEngine: WhisperEngine? = null
     @Volatile var modelManager: ModelManager? = null
-    @Volatile var transcriptCleanerEngine: TranscriptCleanerEngine? = null
 
     // Fallback factory hook in case WorkManager spins up in a fresh process:
     @Volatile var initializer: ((Context) -> Unit)? = null
@@ -19,8 +18,7 @@ object SpeechRuntimeDependencies {
         if (
             recordingRepository != null &&
             whisperEngine != null &&
-            modelManager != null &&
-            transcriptCleanerEngine != null
+            modelManager != null
         ) {
             return
         }
@@ -29,8 +27,7 @@ object SpeechRuntimeDependencies {
             if (
                 recordingRepository != null &&
                 whisperEngine != null &&
-                modelManager != null &&
-                transcriptCleanerEngine != null
+                modelManager != null
             ) {
                 return
             }
@@ -46,13 +43,6 @@ object SpeechRuntimeDependencies {
             }
             if (whisperEngine == null) {
                 whisperEngine = WhisperEngine(appContext, capabilities)
-            }
-            if (transcriptCleanerEngine == null) {
-                transcriptCleanerEngine = TranscriptCleanerEngine(
-                    context = appContext,
-                    deviceCapabilities = capabilities,
-                    whisperEngine = whisperEngine,
-                )
             }
         }
     }

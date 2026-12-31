@@ -2,7 +2,6 @@ package com.voicepad.app.model
 
 import com.voicepad.app.BuildConfig
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -165,51 +164,5 @@ class ModelConfigTest {
         assertEquals(WhisperModelVariant.SMALL, WhisperModelVariant.fromName("small"))
         assertEquals(WhisperModelVariant.LARGE_V3_TURBO, WhisperModelVariant.fromName("large-v3-turbo"))
         assertEquals(WhisperModelVariant.LARGE_V3_TURBO, WhisperModelVariant.fromName("LARGE_V3_TURBO"))
-    }
-
-    @Test
-    fun cleanupLlmModelsHaveVerifiedSpecsAndUrls() {
-        val qwen3b = CleanupLlmModel.QWEN25_3B_Q4_K_M
-        assertEquals("qwen2.5-3b-instruct-q4_k_m.gguf", qwen3b.fileSpec.fileName)
-        assertEquals(2_104_932_768L, qwen3b.fileSpec.expectedBytes)
-        assertEquals(
-            "626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d",
-            qwen3b.fileSpec.expectedSha256,
-        )
-        assertEquals(DeviceTier.ULTRA_FLAGSHIP, qwen3b.minTier)
-        assertFalse(qwen3b.isQwen3ThinkingModel)
-
-        val qwen3_1_7b = CleanupLlmModel.QWEN3_1_7B_Q4_K_M
-        assertEquals("Qwen3-1.7B-Q4_K_M.gguf", qwen3_1_7b.fileSpec.fileName)
-        assertEquals(1_107_409_472L, qwen3_1_7b.fileSpec.expectedBytes)
-        assertEquals(
-            "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
-            qwen3_1_7b.fileSpec.expectedSha256,
-        )
-        assertEquals(DeviceTier.MID_RANGE, qwen3_1_7b.minTier)
-        assertTrue(qwen3_1_7b.isQwen3ThinkingModel)
-
-        val qwen25_1_5b = CleanupLlmModel.QWEN25_1_5B_Q4_K_M
-        assertEquals("qwen2.5-1.5b-instruct-q4_k_m.gguf", qwen25_1_5b.fileSpec.fileName)
-        assertEquals(1_117_320_736L, qwen25_1_5b.fileSpec.expectedBytes)
-        assertEquals(
-            "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
-            qwen25_1_5b.fileSpec.expectedSha256,
-        )
-        assertEquals(DeviceTier.MID_RANGE, qwen25_1_5b.minTier)
-        assertFalse(qwen25_1_5b.isQwen3ThinkingModel)
-
-        CleanupLlmModel.entries.forEach { model ->
-            assertEquals(64, model.fileSpec.expectedSha256.length)
-            assertTrue(model.fileSpec.expectedSha256.all { it in '0'..'9' || it in 'a'..'f' })
-            assertEquals(
-                "https://huggingface.co/${model.huggingFaceRepo}/resolve/main/${model.fileSpec.fileName}",
-                ModelConfig.cleanupFallbackUrl(model),
-            )
-            assertEquals(model, CleanupLlmModel.fromNameOrNull(model.id))
-            assertEquals(model, CleanupLlmModel.fromNameOrNull(model.name))
-        }
-        assertNull(CleanupLlmModel.fromNameOrNull(null))
-        assertNull(CleanupLlmModel.fromNameOrNull("invalid"))
     }
 }

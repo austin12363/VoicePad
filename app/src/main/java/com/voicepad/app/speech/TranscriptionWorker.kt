@@ -21,7 +21,6 @@ import com.voicepad.app.audio.AudioResampler
 import com.voicepad.app.audio.OpusToPcmDecoder
 import com.voicepad.app.data.db.TranscriptSegment
 import com.voicepad.app.data.db.TranscriptionStatus
-import com.voicepad.app.data.db.decodeSegments
 import com.voicepad.app.data.prefs.UserPreferencesRepository
 import com.voicepad.app.model.DeviceTier
 import com.voicepad.app.model.WhisperLanguages
@@ -45,7 +44,6 @@ class TranscriptionWorker(
             Log.w(TAG, "Missing recording id in TranscriptionWorker input data")
             return Result.failure()
         }
-        val cleanupOnly = inputData.getBoolean(KEY_CLEANUP_ONLY, false)
         val requestedLanguage = WhisperEngine.normalizeLanguage(
             inputData.getString(KEY_LANGUAGE).orEmpty(),
         )
@@ -61,8 +59,6 @@ class TranscriptionWorker(
             ?: return Result.failure()
         val whisperEngine = SpeechRuntimeDependencies.whisperEngine
             ?: return Result.failure()
-        val transcriptCleanerEngine = SpeechRuntimeDependencies.transcriptCleanerEngine
-            ?: return Result.failure()
 
         val capabilities = modelManager.deviceCapabilities
         val prefs = runCatching {
@@ -70,190 +66,133 @@ class TranscriptionWorker(
         }.getOrNull()
         val targetVariant = prefs?.resolvedWhisperVariant(capabilities)
             ?: modelManager.activeVariant
-        val cleanupEnabled = prefs?.resolvedCleanupEnabled(capabilities) ?: false
-        val cleanupModel = prefs?.resolvedCleanupModel(capabilities)
         modelManager.setActiveVariant(targetVariant)
-        modelManager.setActiveCleanupModel(cleanupModel)
 
         val recording = repository.getById(recordingId) ?: return Result.success()
 
         ensureNotificationChannel()
         promoteToForeground(
             title = recording.title,
-            contentText = if (cleanupOnly) {
-                "Polishing transcript…"
-            } else {
-                "Preparing audio for transcription…"
-            },
+            contentText = "Preparing audio for transcription…",
             progress = 0,
             max = 0,
             indeterminate = true,
         )
 
         return try {
-            val segments: MutableList<TranscriptSegment>
-            val resolvedLanguage: String
-            val resolvedTask: String
+            repository.updateTranscriptionProgress(
+                id = recordingId,
+                status = TranscriptionStatus.TRANSCRIBING,
+                progressChunk = 0,
+                totalChunks = 0,
+                errorMessage = null,
+            )
 
-            if (cleanupOnly) {
-                segments = decodeSegments(recording.segmentsJson).toMutableList()
-                resolvedLanguage = recording.languageCode
-                resolvedTask = recording.task
-                if (segments.isEmpty()) {
-                    repository.saveTranscriptionResult(
-                        id = recordingId,
-                        segments = emptyList(),
-                        languageCode = resolvedLanguage,
-                        task = resolvedTask,
-                    )
-                    return Result.success()
-                }
-            } else {
+            if (!modelManager.areModelsPresent(targetVariant)) {
+                repository.updateTranscriptionProgress(
+                    id = recordingId,
+                    status = TranscriptionStatus.FAILED,
+                    progressChunk = 0,
+                    totalChunks = 0,
+                    errorMessage = "${targetVariant.displayName} is not downloaded. Please download it in Settings.",
+                )
+                return Result.failure()
+            }
+
+            val audioFile = File(recording.filePath)
+            if (!audioFile.isFile) {
+                repository.updateTranscriptionProgress(
+                    id = recordingId,
+                    status = TranscriptionStatus.FAILED,
+                    progressChunk = 0,
+                    totalChunks = 0,
+                    errorMessage = "Recording audio file could not be found.",
+                )
+                return Result.failure()
+            }
+
+            currentCoroutineContext().ensureActive()
+            val isLowRamTier = capabilities.tier == DeviceTier.ENTRY_LOW_RAM
+            val chunks = loadResampledChunks(audioFile)
+            currentCoroutineContext().ensureActive()
+
+            if (chunks.isEmpty()) {
+                val resolvedLanguage = requestedLanguage.ifBlank { recording.languageCode }
+                repository.saveTranscriptionResult(
+                    id = recordingId,
+                    segments = emptyList(),
+                    languageCode = resolvedLanguage,
+                    task = requestedTask,
+                )
+                return Result.success()
+            }
+
+            val segments = mutableListOf<TranscriptSegment>()
+            val detectedLanguageCounts = linkedMapOf<String, Int>()
+            val totalChunks = chunks.size
+
+            for (i in chunks.indices) {
+                currentCoroutineContext().ensureActive()
+                val chunk = chunks[i] ?: continue
                 repository.updateTranscriptionProgress(
                     id = recordingId,
                     status = TranscriptionStatus.TRANSCRIBING,
-                    progressChunk = 0,
-                    totalChunks = 0,
+                    progressChunk = chunk.index,
+                    totalChunks = totalChunks,
                     errorMessage = null,
                 )
-
-                if (!modelManager.areModelsPresent(targetVariant)) {
-                    repository.updateTranscriptionProgress(
-                        id = recordingId,
-                        status = TranscriptionStatus.FAILED,
-                        progressChunk = 0,
-                        totalChunks = 0,
-                        errorMessage = "${targetVariant.displayName} is not downloaded. Please download it in Settings.",
-                    )
-                    return Result.failure()
-                }
-
-                val audioFile = File(recording.filePath)
-                if (!audioFile.isFile) {
-                    repository.updateTranscriptionProgress(
-                        id = recordingId,
-                        status = TranscriptionStatus.FAILED,
-                        progressChunk = 0,
-                        totalChunks = 0,
-                        errorMessage = "Recording audio file could not be found.",
-                    )
-                    return Result.failure()
-                }
-
-                currentCoroutineContext().ensureActive()
-                val isLowRamTier = capabilities.tier == DeviceTier.ENTRY_LOW_RAM
-                val chunks = loadResampledChunks(audioFile)
-                currentCoroutineContext().ensureActive()
-
-                if (chunks.isEmpty()) {
-                    resolvedLanguage = requestedLanguage.ifBlank { recording.languageCode }
-                    repository.saveTranscriptionResult(
-                        id = recordingId,
-                        segments = emptyList(),
-                        languageCode = resolvedLanguage,
-                        task = requestedTask,
-                    )
-                    return Result.success()
-                }
-
-                segments = mutableListOf()
-                val detectedLanguageCounts = linkedMapOf<String, Int>()
-                val totalChunks = chunks.size
-
-                for (i in chunks.indices) {
-                    currentCoroutineContext().ensureActive()
-                    val chunk = chunks[i] ?: continue
-                    repository.updateTranscriptionProgress(
-                        id = recordingId,
-                        status = TranscriptionStatus.TRANSCRIBING,
-                        progressChunk = chunk.index,
-                        totalChunks = totalChunks,
-                        errorMessage = null,
-                    )
-                    updateNotification(
-                        title = recording.title,
-                        contentText = "Transcribing part ${chunk.index + 1} of $totalChunks…",
-                        progress = chunk.index,
-                        max = totalChunks,
-                        indeterminate = false,
-                    )
-
-                    val chunkResult = whisperEngine.transcribeChunk(
-                        samples16k = chunk.samples,
-                        language = requestedLanguage,
-                        task = requestedTask,
-                        variant = targetVariant,
-                    )
-
-                    // Release PCM chunk array immediately on low-RAM devices to keep heap flat.
-                    if (isLowRamTier) {
-                        chunks[i] = null
-                    }
-
-                    if (
-                        chunkResult.text.isNotBlank() &&
-                        !WhisperEngine.isLikelyHallucination(chunkResult.text)
-                    ) {
-                        segments += TranscriptSegment(
-                            startMs = chunk.startMs,
-                            endMs = chunk.endMs,
-                            text = chunkResult.text,
-                            languageCode = chunkResult.detectedLanguage,
-                        )
-                        if (chunkResult.detectedLanguage.isNotBlank()) {
-                            detectedLanguageCounts[chunkResult.detectedLanguage] =
-                                (detectedLanguageCounts[chunkResult.detectedLanguage] ?: 0) + 1
-                        }
-                    }
-                }
-
-                if (isLowRamTier) {
-                    whisperEngine.release()
-                }
-
-                resolvedLanguage = when (requestedSpec) {
-                    is WhisperLanguages.LanguageSpec.CodeSwitch -> requestedLanguage
-                    is WhisperLanguages.LanguageSpec.Fixed -> requestedSpec.code
-                    WhisperLanguages.LanguageSpec.Auto -> resolveAutoLanguageCode(detectedLanguageCounts)
-                }
-                resolvedTask = requestedTask
-            }
-
-            val finalSegments = if (
-                cleanupEnabled &&
-                cleanupModel != null &&
-                modelManager.isCleanupModelPresent(cleanupModel) &&
-                segments.isNotEmpty()
-            ) {
                 updateNotification(
                     title = recording.title,
-                    contentText = "Polishing transcript with ${cleanupModel.shortLabel}…",
-                    progress = 0,
-                    max = segments.size,
-                    indeterminate = true,
+                    contentText = "Transcribing part ${chunk.index + 1} of $totalChunks…",
+                    progress = chunk.index,
+                    max = totalChunks,
+                    indeterminate = false,
                 )
-                transcriptCleanerEngine.cleanSegments(
-                    segments = segments,
-                    model = cleanupModel,
-                    onProgress = { completed, total ->
-                        updateNotification(
-                            title = recording.title,
-                            contentText = "Polishing transcript with ${cleanupModel.shortLabel} ($completed/$total)…",
-                            progress = completed,
-                            max = total.coerceAtLeast(1),
-                            indeterminate = false,
-                        )
-                    },
+
+                val chunkResult = whisperEngine.transcribeChunk(
+                    samples16k = chunk.samples,
+                    language = requestedLanguage,
+                    task = requestedTask,
+                    variant = targetVariant,
                 )
-            } else {
-                segments
+
+                // Release PCM chunk array immediately on low-RAM devices to keep heap flat.
+                if (isLowRamTier) {
+                    chunks[i] = null
+                }
+
+                if (
+                    chunkResult.text.isNotBlank() &&
+                    !WhisperEngine.isLikelyHallucination(chunkResult.text)
+                ) {
+                    segments += TranscriptSegment(
+                        startMs = chunk.startMs,
+                        endMs = chunk.endMs,
+                        text = chunkResult.text,
+                        languageCode = chunkResult.detectedLanguage,
+                    )
+                    if (chunkResult.detectedLanguage.isNotBlank()) {
+                        detectedLanguageCounts[chunkResult.detectedLanguage] =
+                            (detectedLanguageCounts[chunkResult.detectedLanguage] ?: 0) + 1
+                    }
+                }
+            }
+
+            if (isLowRamTier) {
+                whisperEngine.release()
+            }
+
+            val resolvedLanguage = when (requestedSpec) {
+                is WhisperLanguages.LanguageSpec.CodeSwitch -> requestedLanguage
+                is WhisperLanguages.LanguageSpec.Fixed -> requestedSpec.code
+                WhisperLanguages.LanguageSpec.Auto -> resolveAutoLanguageCode(detectedLanguageCounts)
             }
 
             repository.saveTranscriptionResult(
                 id = recordingId,
-                segments = finalSegments,
+                segments = segments,
                 languageCode = resolvedLanguage,
-                task = resolvedTask,
+                task = requestedTask,
             )
             Result.success()
         } catch (e: CancellationException) {
@@ -363,7 +302,6 @@ class TranscriptionWorker(
         const val KEY_RECORDING_ID = "recording_id"
         const val KEY_LANGUAGE = "language"
         const val KEY_TASK = "task"
-        const val KEY_CLEANUP_ONLY = "cleanup_only"
 
         private const val TAG = "TranscriptionWorker"
 
@@ -389,23 +327,6 @@ class TranscriptionWorker(
                         KEY_RECORDING_ID to recordingId,
                         KEY_LANGUAGE to WhisperEngine.normalizeLanguage(language),
                         KEY_TASK to WhisperEngine.normalizeTask(task),
-                        KEY_CLEANUP_ONLY to false,
-                    ),
-                )
-                .build()
-            WorkManager.getInstance(context.applicationContext)
-                .enqueueUniqueWork(UNIQUE_WORK_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
-        }
-
-        fun enqueueCleanupOnly(
-            context: Context,
-            recordingId: String,
-        ) {
-            val request = OneTimeWorkRequestBuilder<TranscriptionWorker>()
-                .setInputData(
-                    workDataOf(
-                        KEY_RECORDING_ID to recordingId,
-                        KEY_CLEANUP_ONLY to true,
                     ),
                 )
                 .build()

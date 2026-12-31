@@ -25,29 +25,6 @@ sealed interface ModelDownloadState {
     ) : ModelDownloadState
 }
 
-sealed interface CleanupModelDownloadState {
-    data object Idle : CleanupModelDownloadState
-
-    data class Downloading(
-        val downloadedBytes: Long,
-        val totalBytes: Long,
-        val model: CleanupLlmModel,
-        val usingFallback: Boolean,
-    ) : CleanupModelDownloadState
-
-    data class Verifying(
-        val model: CleanupLlmModel,
-    ) : CleanupModelDownloadState
-
-    data class Ready(
-        val model: CleanupLlmModel,
-    ) : CleanupModelDownloadState
-
-    data class Error(
-        val message: String,
-    ) : CleanupModelDownloadState
-}
-
 data class FileIntegrityStatus(
     val fileName: String,
     val exists: Boolean,

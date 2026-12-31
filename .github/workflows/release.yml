@@ -44,12 +44,6 @@ jobs:
           path: app/libs/jump3r-1.0.5.jar
           key: jump3r-jar-v1.0.5-89a5894eee514f9e
 
-      - name: Cache llama-android AAR
-        uses: actions/cache@v4
-        with:
-          path: app/libs/llama-android-0.1.1.aar
-          key: llama-android-aar-v0.1.1-fdccf04c77de4700
-
       - name: Resolve tag and version metadata
         id: meta
         env:

@@ -104,11 +104,14 @@ fun VoicePadNavHost(
             val viewModel: LibraryViewModel = viewModel(
                 factory = LibraryViewModel.factory(
                     recordingRepository = appContainer.recordingRepository,
+                    recorderController = appContainer.recorderController,
+                    recordingSaveCoordinator = appContainer.recordingSaveCoordinator,
+                    userPreferencesRepository = appContainer.userPreferencesRepository,
                 ),
             )
             LibraryScreen(
                 viewModel = viewModel,
-                onOpenRecorder = {
+                onExpandRecorder = {
                     navController.navigate(Routes.RECORDER) {
                         launchSingleTop = true
                     }
@@ -127,16 +130,14 @@ fun VoicePadNavHost(
         composable(route = Routes.RECORDER) {
             val viewModel: RecorderViewModel = viewModel(
                 factory = RecorderViewModel.factory(
-                    appContext = appContext,
                     recorderController = appContainer.recorderController,
-                    recordingRepository = appContainer.recordingRepository,
+                    recordingSaveCoordinator = appContainer.recordingSaveCoordinator,
                     userPreferencesRepository = appContainer.userPreferencesRepository,
-                    modelManager = appContainer.modelManager,
                 ),
             )
             RecorderScreen(
                 viewModel = viewModel,
-                onDiscardOrBack = {
+                onMinimizeOrBack = {
                     navController.popBackStack()
                 },
                 onSaved = { recordingId ->
@@ -182,7 +183,6 @@ fun VoicePadNavHost(
                     userPreferencesRepository = appContainer.userPreferencesRepository,
                     modelManager = appContainer.modelManager,
                     whisperEngine = appContainer.whisperEngine,
-                    transcriptCleanerEngine = appContainer.transcriptCleanerEngine,
                 ),
             )
             SettingsScreen(

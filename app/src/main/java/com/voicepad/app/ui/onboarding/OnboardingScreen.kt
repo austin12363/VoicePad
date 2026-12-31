@@ -357,8 +357,8 @@ private fun WelcomeStep(
 
             PrivacyCalloutRow(
                 icon = Icons.Rounded.Translate,
-                title = "Adaptive Whisper + AI cleanup",
-                description = "Auto-tunes Whisper Base, Small, or Large-v3-Turbo for your RAM with optional Taglish cleanup.",
+                title = "Adaptive Whisper models",
+                description = "Auto-tunes Whisper Base, Small, or Large-v3-Turbo for your RAM with Taglish and auto-detect.",
             )
             HorizontalDivider(
                 thickness = 1.dp,
@@ -1093,13 +1093,6 @@ private fun ModelDownloadStep(
                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        if (deviceCapabilities.isCleanupLlmSupported) {
-                            Text(
-                                text = "Optional Stage 2 AI Cleanup (Wispr-style Taglish formatting) can be managed in Settings after setup.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(18.dp))

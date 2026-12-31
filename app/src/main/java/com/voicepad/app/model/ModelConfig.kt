@@ -124,77 +124,9 @@ enum class WhisperModelVariant(
     }
 }
 
-enum class CleanupLlmModel(
-    val id: String,
-    val displayName: String,
-    val shortLabel: String,
-    val tagline: String,
-    val huggingFaceRepo: String,
-    val fileSpec: ModelFileSpec,
-    val estimatedRamBytes: Long,
-    val minTier: DeviceTier,
-    val isQwen3ThinkingModel: Boolean,
-) {
-    QWEN25_3B_Q4_K_M(
-        id = "qwen2.5-3b-q4_k_m",
-        displayName = "Qwen2.5 3B Instruct (Q4_K_M)",
-        shortLabel = "Qwen2.5 3B",
-        tagline = "Highest Taglish & punctuation quality · Tier 1 flagship",
-        huggingFaceRepo = "Qwen/Qwen2.5-3B-Instruct-GGUF",
-        fileSpec = ModelFileSpec(
-            fileName = "qwen2.5-3b-instruct-q4_k_m.gguf",
-            expectedBytes = 2_104_932_768L,
-            expectedSha256 = "626b4a6678b86442240e33df819e00132d3ba7dddfe1cdc4fbb18e0a9615c62d",
-        ),
-        estimatedRamBytes = 2_550_000_000L,
-        minTier = DeviceTier.ULTRA_FLAGSHIP,
-        isQwen3ThinkingModel = false,
-    ),
-    QWEN3_1_7B_Q4_K_M(
-        id = "qwen3-1.7b-q4_k_m",
-        displayName = "Qwen3 1.7B (Q4_K_M)",
-        shortLabel = "Qwen3 1.7B",
-        tagline = "Wispr-class lightweight formatter · Tier 1 & Tier 2",
-        huggingFaceRepo = "unsloth/Qwen3-1.7B-GGUF",
-        fileSpec = ModelFileSpec(
-            fileName = "Qwen3-1.7B-Q4_K_M.gguf",
-            expectedBytes = 1_107_409_472L,
-            expectedSha256 = "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
-        ),
-        estimatedRamBytes = 1_450_000_000L,
-        minTier = DeviceTier.MID_RANGE,
-        isQwen3ThinkingModel = true,
-    ),
-    QWEN25_1_5B_Q4_K_M(
-        id = "qwen2.5-1.5b-q4_k_m",
-        displayName = "Qwen2.5 1.5B Instruct (Q4_K_M)",
-        shortLabel = "Qwen2.5 1.5B",
-        tagline = "Fast compact cleanup · Tier 1 & Tier 2",
-        huggingFaceRepo = "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
-        fileSpec = ModelFileSpec(
-            fileName = "qwen2.5-1.5b-instruct-q4_k_m.gguf",
-            expectedBytes = 1_117_320_736L,
-            expectedSha256 = "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
-        ),
-        estimatedRamBytes = 1_450_000_000L,
-        minTier = DeviceTier.MID_RANGE,
-        isQwen3ThinkingModel = false,
-    );
-
-    companion object {
-        fun fromNameOrNull(raw: String?): CleanupLlmModel? {
-            val normalized = raw?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
-                ?: return null
-            return entries.firstOrNull {
-                it.name.lowercase(Locale.ROOT) == normalized || it.id == normalized
-            }
-        }
-    }
-}
-
 object ModelConfig {
     const val MODEL_DIR_NAME = "whisper-small"
-    const val CLEANUP_MODEL_DIR_NAME = "cleanup-llm"
+    const val LEGACY_CLEANUP_MODEL_DIR_NAME = "cleanup-llm"
 
     val ENCODER_SPEC: ModelFileSpec = WhisperModelVariant.SMALL.encoderSpec
     val DECODER_SPEC: ModelFileSpec = WhisperModelVariant.SMALL.decoderSpec
@@ -219,9 +151,6 @@ object ModelConfig {
     fun fallbackUrl(fileName: String): String =
         fallbackUrl(WhisperModelVariant.SMALL, fileName)
 
-    fun cleanupFallbackUrl(model: CleanupLlmModel): String =
-        "https://huggingface.co/${model.huggingFaceRepo}/resolve/main/${model.fileSpec.fileName}"
-
     fun modelDir(
         context: Context,
         variant: WhisperModelVariant = WhisperModelVariant.SMALL,
@@ -238,13 +167,4 @@ object ModelConfig {
         spec: ModelFileSpec,
         variant: WhisperModelVariant = WhisperModelVariant.SMALL,
     ): File = File(modelDir(context, variant), "${spec.fileName}.part")
-
-    fun cleanupModelDir(context: Context): File =
-        File(context.filesDir, CLEANUP_MODEL_DIR_NAME)
-
-    fun cleanupModelFile(context: Context, model: CleanupLlmModel): File =
-        File(cleanupModelDir(context), model.fileSpec.fileName)
-
-    fun cleanupPartFile(context: Context, model: CleanupLlmModel): File =
-        File(cleanupModelDir(context), "${model.fileSpec.fileName}.part")
 }

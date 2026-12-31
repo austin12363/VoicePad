@@ -27,33 +27,22 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import com.voicepad.app.R
-import com.voicepad.app.data.db.TranscriptSegment
-import com.voicepad.app.speech.LiveSpeechSegmenter
-import com.voicepad.app.speech.SpeechRuntimeDependencies
-import com.voicepad.app.speech.WhisperEngine
 import com.voicepad.app.util.formatDuration
 import com.voicepad.app.util.formatFileSize
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Foreground microphone recording service powered by a single [AudioRecord]
- * PCM capture stream that fans out simultaneously to:
- * 1. The selected [AudioFileWriter] (Opus `.ogg`, AAC `.m4a`, or MP3 `.mp3`),
- * 2. Smooth 20 Hz waveform sampling + peak history for saved previews,
- * 3. Optional real-time on-device Whisper transcription with per-utterance
- *    language switching (e.g. Taglish `tl,en`).
+ * PCM capture stream encoding directly to Opus `.ogg`, AAC `.m4a`, or MP3 `.mp3`
+ * with smooth 20 Hz waveform sampling and saved peak history.
  */
 class AudioRecorderService : LifecycleService() {
 
@@ -74,27 +63,16 @@ class AudioRecorderService : LifecycleService() {
 
     private var activeCodec: AudioCodec = AudioCodec.OPUS
     private var activeBitrateKbps: Int = AudioCodec.OPUS.defaultBitrateKbps
-    private var activeSampleRateHz: Int = 16_000
 
     private var tickerJob: Job? = null
     private var captureJob: Job? = null
-    private var liveTranscriberJob: Job? = null
-    private var liveSettingsObserverJob: Job? = null
     private var stopJob: Job? = null
 
-    private var livePcmChannel: Channel<LivePcmMessage>? = null
     private val isCapturing = AtomicBoolean(false)
     private val isStopping = AtomicBoolean(false)
-    private val isWhisperBusy = AtomicBoolean(false)
 
     @Volatile
     private var latestMaxAmplitude: Int = 0
-    @Volatile
-    private var liveWasEnabledForWholeSession: Boolean = false
-    @Volatile
-    private var liveModelsAvailable: Boolean = false
-    @Volatile
-    private var hadLiveError: Boolean = false
 
     private var accumulatedElapsedMs: Long = 0L
     private var segmentStartRealtimeMs: Long = 0L
@@ -102,16 +80,6 @@ class AudioRecorderService : LifecycleService() {
 
     private val liveBars = ArrayDeque<Float>(MAX_LIVE_BARS)
     private val peakHistory = mutableListOf<Float>()
-    private val liveSegments = mutableListOf<TranscriptSegment>()
-    private val liveSegmentsLock = Any()
-
-    // Carryover buffer for exact 3:1 downsampling when capturing at 48 kHz.
-    private var downsampleCarry = FloatArray(0)
-
-    private sealed interface LivePcmMessage {
-        class Samples(val data16k: FloatArray) : LivePcmMessage
-        data object Flush : LivePcmMessage
-    }
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
@@ -159,18 +127,13 @@ class AudioRecorderService : LifecycleService() {
         val bitrateKbps = codec.clampBitrateKbps(
             intent.getIntExtra(EXTRA_BITRATE_KBPS, codec.defaultBitrateKbps),
         )
-        val liveEnabled = intent.getBooleanExtra(EXTRA_LIVE_TRANSCRIPTION, true)
         val languageCode = intent.getStringExtra(EXTRA_LANGUAGE_CODE).orEmpty().trim()
         val task = intent.getStringExtra(EXTRA_TASK).orEmpty().ifBlank { "transcribe" }
         val sampleRateHz = codec.captureSampleRateHz(bitrateKbps)
 
         activeCodec = codec
         activeBitrateKbps = bitrateKbps
-        activeSampleRateHz = sampleRateHz
-        downsampleCarry = FloatArray(0)
-
-        controller.setLiveLanguageAndTask(languageCode, task)
-        controller.setLiveTranscriptionEnabled(liveEnabled)
+        controller.setLanguageAndTask(languageCode, task)
 
         val file = try {
             createOutputFile(codec)
@@ -180,7 +143,6 @@ class AudioRecorderService : LifecycleService() {
         }
         outputFile = file
 
-        // Promote to foreground immediately before activating the microphone.
         try {
             ServiceCompat.startForeground(
                 this,
@@ -238,12 +200,6 @@ class AudioRecorderService : LifecycleService() {
             return
         }
 
-        SpeechRuntimeDependencies.ensureInitialized(applicationContext)
-        liveModelsAvailable = SpeechRuntimeDependencies.modelManager?.areModelsPresent() == true
-        liveWasEnabledForWholeSession = liveEnabled && liveModelsAvailable
-        hadLiveError = false
-        synchronized(liveSegmentsLock) { liveSegments.clear() }
-
         audioFileWriter = writer
         audioRecord = record
         phase = RecorderPhase.RECORDING
@@ -267,160 +223,13 @@ class AudioRecorderService : LifecycleService() {
                 errorMessage = null,
                 audioCodec = codec,
                 bitrateKbps = bitrateKbps,
-                liveTranscriptionEnabled = liveEnabled,
-                liveSegments = emptyList(),
-                liveDraftText = "",
-                liveDraftLanguage = "",
-                isLiveProcessing = false,
                 activeLanguageCode = languageCode,
                 activeTask = task,
-                lastDetectedLanguage = "",
             )
         }
 
-        startLiveSettingsObserver()
-        startLiveTranscriber()
         startCaptureLoop(record, writer, sampleRateHz)
         startTicker()
-    }
-
-    private fun startLiveSettingsObserver() {
-        liveSettingsObserverJob?.cancel()
-        liveSettingsObserverJob = lifecycleScope.launch {
-            controller.liveTranscriptionEnabled.collect { enabled ->
-                if (!enabled && phase != RecorderPhase.IDLE) {
-                    liveWasEnabledForWholeSession = false
-                }
-            }
-        }
-    }
-
-    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
-    private fun startLiveTranscriber() {
-        liveTranscriberJob?.cancel()
-        val channel = Channel<LivePcmMessage>(
-            capacity = LIVE_CHANNEL_CAPACITY,
-            onBufferOverflow = BufferOverflow.DROP_OLDEST,
-        )
-        livePcmChannel = channel
-        val segmenter = LiveSpeechSegmenter(sampleRateHz = WhisperEngine.SAMPLE_RATE_HZ)
-
-        liveTranscriberJob = lifecycleScope.launch(Dispatchers.Default) {
-            val whisperEngine = SpeechRuntimeDependencies.whisperEngine
-            val modelManager = SpeechRuntimeDependencies.modelManager
-
-            suspend fun handleCommitted(utterance: LiveSpeechSegmenter.SegmenterEvent.CommittedUtterance) {
-                if (!controller.liveTranscriptionEnabled.value) return
-                if (whisperEngine == null || modelManager == null || !modelManager.areModelsPresent()) {
-                    liveModelsAvailable = false
-                    return
-                }
-                isWhisperBusy.set(true)
-                controller.updateState { it.copy(isLiveProcessing = true) }
-                try {
-                    val result = whisperEngine.transcribeChunk(
-                        samples16k = utterance.samples,
-                        language = controller.liveLanguageCode.value,
-                        task = controller.liveTask.value,
-                    )
-                    if (result.text.isNotBlank() && !WhisperEngine.isLikelyHallucination(result.text)) {
-                        val segment = TranscriptSegment(
-                            startMs = utterance.startMs,
-                            endMs = utterance.endMs,
-                            text = result.text,
-                            languageCode = result.detectedLanguage,
-                        )
-                        val snapshot = synchronized(liveSegmentsLock) {
-                            liveSegments.add(segment)
-                            liveSegments.toList()
-                        }
-                        controller.updateState {
-                            it.copy(
-                                liveSegments = snapshot,
-                                liveDraftText = "",
-                                liveDraftLanguage = "",
-                                lastDetectedLanguage = result.detectedLanguage.ifBlank { it.lastDetectedLanguage },
-                            )
-                        }
-                    } else {
-                        controller.updateState {
-                            it.copy(liveDraftText = "", liveDraftLanguage = "")
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (t: Throwable) {
-                    hadLiveError = true
-                    Log.w(TAG, "Live utterance transcription failed", t)
-                } finally {
-                    isWhisperBusy.set(false)
-                    controller.updateState { it.copy(isLiveProcessing = false) }
-                }
-            }
-
-            suspend fun handleDraft(snapshot: LiveSpeechSegmenter.SegmenterEvent.DraftSnapshot) {
-                if (!controller.liveTranscriptionEnabled.value) return
-                if (whisperEngine == null || modelManager == null || !modelManager.areModelsPresent()) return
-                if (!isWhisperBusy.compareAndSet(false, true)) return
-                controller.updateState { it.copy(isLiveProcessing = true) }
-                try {
-                    val result = whisperEngine.transcribeChunk(
-                        samples16k = snapshot.samples,
-                        language = controller.liveLanguageCode.value,
-                        task = controller.liveTask.value,
-                    )
-                    if (result.text.isNotBlank() && !WhisperEngine.isLikelyHallucination(result.text)) {
-                        controller.updateState {
-                            it.copy(
-                                liveDraftText = result.text,
-                                liveDraftLanguage = result.detectedLanguage,
-                                lastDetectedLanguage = result.detectedLanguage.ifBlank { it.lastDetectedLanguage },
-                            )
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (t: Throwable) {
-                    Log.w(TAG, "Live draft transcription skipped", t)
-                } finally {
-                    isWhisperBusy.set(false)
-                    controller.updateState { it.copy(isLiveProcessing = false) }
-                }
-            }
-
-            try {
-                for (msg in channel) {
-                    when (msg) {
-                        is LivePcmMessage.Samples -> {
-                            val events = segmenter.feed(msg.data16k)
-                            // Process committed utterances first so draft previews never delay them.
-                            var latestDraft: LiveSpeechSegmenter.SegmenterEvent.DraftSnapshot? = null
-                            events.forEach { event ->
-                                when (event) {
-                                    is LiveSpeechSegmenter.SegmenterEvent.CommittedUtterance -> {
-                                        latestDraft = null
-                                        handleCommitted(event)
-                                    }
-                                    is LiveSpeechSegmenter.SegmenterEvent.DraftSnapshot -> {
-                                        latestDraft = event
-                                    }
-                                }
-                            }
-                            val draft = latestDraft
-                            if (draft != null && channel.isEmpty) {
-                                handleDraft(draft)
-                            }
-                        }
-                        LivePcmMessage.Flush -> {
-                            segmenter.flush()?.let { handleCommitted(it) }
-                        }
-                    }
-                }
-                segmenter.flush()?.let { handleCommitted(it) }
-            } catch (e: CancellationException) {
-                throw e
-            }
-        }
     }
 
     private fun startCaptureLoop(
@@ -460,7 +269,6 @@ class AudioRecorderService : LifecycleService() {
                         writer.writePcm(pcmBuffer, readCount)
                     } catch (t: Throwable) {
                         Log.e(TAG, "Audio encoding failed", t)
-                        hadLiveError = true
                         mainHandler.post {
                             if (phase != RecorderPhase.IDLE && !isStopping.get()) {
                                 discardWithError(t.localizedMessage ?: "Audio encoder error")
@@ -468,66 +276,11 @@ class AudioRecorderService : LifecycleService() {
                         }
                         break
                     }
-
-                    if (controller.liveTranscriptionEnabled.value && liveModelsAvailable) {
-                        val samples16k = convertTo16kFloat(pcmBuffer, readCount, sampleRateHz)
-                        if (samples16k.isNotEmpty()) {
-                            livePcmChannel?.trySend(LivePcmMessage.Samples(samples16k))
-                        }
-                    }
                 } else if (readCount < 0) {
                     delay(10L)
                 }
             }
         }
-    }
-
-    private fun convertTo16kFloat(
-        pcm: ShortArray,
-        count: Int,
-        sampleRateHz: Int,
-    ): FloatArray {
-        if (sampleRateHz == WhisperEngine.SAMPLE_RATE_HZ) {
-            return FloatArray(count) { i -> (pcm[i].toFloat() / 32_768f).coerceIn(-1f, 1f) }
-        }
-        if (sampleRateHz == 48_000) {
-            val total = downsampleCarry.size + count
-            val outLen = total / 3
-            val remLen = total % 3
-            if (outLen == 0) {
-                val nextCarry = FloatArray(total)
-                System.arraycopy(downsampleCarry, 0, nextCarry, 0, downsampleCarry.size)
-                for (i in 0 until count) {
-                    nextCarry[downsampleCarry.size + i] = pcm[i].toFloat() / 32_768f
-                }
-                downsampleCarry = nextCarry
-                return FloatArray(0)
-            }
-
-            fun sampleAt(idx: Int): Float =
-                if (idx < downsampleCarry.size) {
-                    downsampleCarry[idx]
-                } else {
-                    pcm[idx - downsampleCarry.size].toFloat() / 32_768f
-                }
-
-            val output = FloatArray(outLen)
-            for (o in 0 until outLen) {
-                val base = o * 3
-                val avg = (sampleAt(base) + sampleAt(base + 1) + sampleAt(base + 2)) / 3f
-                output[o] = avg.coerceIn(-1f, 1f)
-            }
-            val nextCarry = FloatArray(remLen)
-            val remStart = outLen * 3
-            for (r in 0 until remLen) {
-                nextCarry[r] = sampleAt(remStart + r)
-            }
-            downsampleCarry = nextCarry
-            return output
-        }
-
-        val floatInput = FloatArray(count) { i -> (pcm[i].toFloat() / 32_768f).coerceIn(-1f, 1f) }
-        return AudioResampler.resampleTo16kHz(floatInput, sampleRateHz)
     }
 
     private fun pauseRecording() {
@@ -541,9 +294,6 @@ class AudioRecorderService : LifecycleService() {
         }
         latestMaxAmplitude = 0
         stopTicker()
-
-        // Flush any completed utterance right before the pause.
-        livePcmChannel?.trySend(LivePcmMessage.Flush)
 
         val estimatedBytes = estimateFileSizeBytes(accumulatedElapsedMs)
         controller.updateState {
@@ -595,8 +345,6 @@ class AudioRecorderService : LifecycleService() {
         val sessionCodec = activeCodec
         val sessionBitrate = activeBitrateKbps
         val currentCaptureJob = captureJob
-        val currentLiveJob = liveTranscriberJob
-        val currentLiveChannel = livePcmChannel
 
         stopTicker()
         isCapturing.set(false)
@@ -628,29 +376,9 @@ class AudioRecorderService : LifecycleService() {
                 abandonAudioFocus()
             }
 
-            // Close live channel so the consumer flushes the final buffered speech.
-            currentLiveChannel?.trySend(LivePcmMessage.Flush)
-            currentLiveChannel?.close()
-            val liveFinishedCleanly = if (currentLiveJob != null) {
-                withTimeoutOrNull(LIVE_FLUSH_TIMEOUT_MS) {
-                    currentLiveJob.join()
-                    true
-                } ?: run {
-                    currentLiveJob.cancel()
-                    false
-                }
-            } else {
-                false
-            }
-            livePcmChannel = null
-            liveTranscriberJob = null
-            liveSettingsObserverJob?.cancel()
-            liveSettingsObserverJob = null
-
             val fileSize = file.takeIf { it.exists() }?.length() ?: 0L
             if (finishError != null || fileSize <= 0L) {
                 file.delete()
-                synchronized(liveSegmentsLock) { liveSegments.clear() }
                 isStopping.set(false)
                 failAndStop(
                     finishError?.localizedMessage?.takeIf { it.isNotBlank() }
@@ -663,18 +391,8 @@ class AudioRecorderService : LifecycleService() {
                 samples = peakHistory.toList(),
                 targetBars = SAVED_WAVEFORM_BARS,
             )
-            val capturedSegments = synchronized(liveSegmentsLock) {
-                val copy = liveSegments.toList()
-                liveSegments.clear()
-                copy
-            }
             peakHistory.clear()
             liveBars.clear()
-
-            val liveComplete = liveWasEnabledForWholeSession &&
-                liveModelsAvailable &&
-                liveFinishedCleanly &&
-                !hadLiveError
 
             isStopping.set(false)
             controller.emitCompleted(
@@ -683,8 +401,6 @@ class AudioRecorderService : LifecycleService() {
                     durationMs = finalElapsedMs.coerceAtLeast(1L),
                     fileSizeBytes = fileSize,
                     waveformPeaks = waveformPeaks,
-                    liveSegments = capturedSegments,
-                    liveTranscriptionComplete = liveComplete,
                     codec = sessionCodec,
                     bitrateKbps = sessionBitrate,
                 ),
@@ -719,12 +435,6 @@ class AudioRecorderService : LifecycleService() {
 
         captureJob?.cancel()
         captureJob = null
-        livePcmChannel?.close()
-        livePcmChannel = null
-        liveTranscriberJob?.cancel()
-        liveTranscriberJob = null
-        liveSettingsObserverJob?.cancel()
-        liveSettingsObserverJob = null
 
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching { currentCaptureJob?.join() }
@@ -740,7 +450,6 @@ class AudioRecorderService : LifecycleService() {
             }
         }
 
-        synchronized(liveSegmentsLock) { liveSegments.clear() }
         peakHistory.clear()
         liveBars.clear()
         abandonAudioFocus()
@@ -795,7 +504,6 @@ class AudioRecorderService : LifecycleService() {
 
     private fun recordPeakSample(sample: Float) {
         peakHistory.add(sample)
-        // Thin history in place by pairwise max to bound memory on multi-hour recordings.
         if (peakHistory.size >= MAX_PEAK_HISTORY) {
             val compacted = ArrayList<Float>(peakHistory.size / 2 + 1)
             var i = 0
@@ -952,9 +660,8 @@ class AudioRecorderService : LifecycleService() {
                 errorMessage = message,
                 audioCodec = activeCodec,
                 bitrateKbps = activeBitrateKbps,
-                liveTranscriptionEnabled = controller.liveTranscriptionEnabled.value,
-                activeLanguageCode = controller.liveLanguageCode.value,
-                activeTask = controller.liveTask.value,
+                activeLanguageCode = controller.activeLanguageCode.value,
+                activeTask = controller.activeTask.value,
             )
         }
         cleanupAndStopSelf(resetToIdle = false)
@@ -972,9 +679,6 @@ class AudioRecorderService : LifecycleService() {
         stopTicker()
         isCapturing.set(false)
         captureJob?.cancel()
-        livePcmChannel?.close()
-        liveTranscriberJob?.cancel()
-        liveSettingsObserverJob?.cancel()
 
         val record = audioRecord
         val writer = audioFileWriter
@@ -1011,7 +715,6 @@ class AudioRecorderService : LifecycleService() {
 
         const val EXTRA_CODEC = "extra_codec"
         const val EXTRA_BITRATE_KBPS = "extra_bitrate_kbps"
-        const val EXTRA_LIVE_TRANSCRIPTION = "extra_live_transcription"
         const val EXTRA_LANGUAGE_CODE = "extra_language_code"
         const val EXTRA_TASK = "extra_task"
 
@@ -1025,8 +728,6 @@ class AudioRecorderService : LifecycleService() {
         private const val MAX_LIVE_BARS = 80
         private const val MAX_PEAK_HISTORY = 2_048
         private const val SAVED_WAVEFORM_BARS = 64
-        private const val LIVE_CHANNEL_CAPACITY = 128
-        private const val LIVE_FLUSH_TIMEOUT_MS = 4_000L
 
         private const val REQUEST_CODE_OPEN_APP = 100
         private const val REQUEST_CODE_TOGGLE = 101

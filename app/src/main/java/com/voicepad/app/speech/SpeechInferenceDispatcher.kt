@@ -5,8 +5,8 @@ import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.asCoroutineDispatcher
 
 /**
- * Dedicated single-threaded native inference dispatcher shared across Whisper ASR
- * and Stage 2 llama.cpp cleanup so chunks never execute concurrently and spike RAM.
+ * Dedicated single-threaded native inference dispatcher for Whisper ASR so
+ * chunks never execute concurrently and spike RAM.
  */
 object SpeechInferenceDispatcher {
     val dispatcher: ExecutorCoroutineDispatcher = Executors.newSingleThreadExecutor { runnable ->
