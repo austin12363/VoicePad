@@ -17,7 +17,7 @@ val rawVersionName = (findProperty("voicepadVersionName") as? String)
     ?.trim()
     ?.removePrefix("v")
     ?.takeIf { it.isNotEmpty() }
-    ?: "1.1.0"
+    ?: "1.2.0"
 
 fun parseVersionCode(versionName: String): Int {
     val core = versionName.substringBefore("-").substringBefore("+")

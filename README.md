@@ -79,7 +79,7 @@ All model downloads try the matching GitHub Release asset first (`BuildConfig.VE
 ./gradlew testDebugUnitTest
 ./gradlew lintDebug
 ./gradlew assembleDebug
-./gradlew assembleRelease -PvoicepadVersionName=1.1.0
+./gradlew assembleRelease -PvoicepadVersionName=1.2.0
 ```
 
 ## Optional Release Signing & Releases
