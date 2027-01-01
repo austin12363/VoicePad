@@ -64,9 +64,11 @@ import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
@@ -120,6 +122,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.voicepad.app.audio.AudioImportCoordinator
 import com.voicepad.app.audio.RecorderPhase
 import com.voicepad.app.data.db.RecordingEntity
 import com.voicepad.app.data.db.RecordingGroupEntity
@@ -149,6 +152,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 
 @Composable
 fun LibraryScreen(
@@ -178,6 +182,7 @@ fun LibraryScreen(
     val selectedIds by viewModel.selectedIds.collectAsStateWithLifecycle()
     val session by viewModel.recordingSession.collectAsStateWithLifecycle()
     val isSavingRecording by viewModel.isSavingRecording.collectAsStateWithLifecycle()
+    val importState by viewModel.importState.collectAsStateWithLifecycle()
     val selectedLanguage by viewModel.selectedLanguage.collectAsStateWithLifecycle()
     val selectedTask by viewModel.selectedTask.collectAsStateWithLifecycle()
 
@@ -215,6 +220,21 @@ fun LibraryScreen(
         } else {
             permissionDeniedOnce = true
             showPermissionBanner = true
+        }
+    }
+
+    val importAudioLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.importAudioUris(uris)
+        }
+    }
+
+    LaunchedEffect(importState.statusMessage, importState.errorMessage, importState.isImporting) {
+        if (importState.statusMessage != null && importState.errorMessage == null && !importState.isImporting) {
+            delay(4_500L)
+            viewModel.clearImportMessages()
         }
     }
 
@@ -262,6 +282,20 @@ fun LibraryScreen(
         } else {
             micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
+    }
+
+    val handleImportAudio = {
+        haptics.tap()
+        runCatching {
+            importAudioLauncher.launch(AudioImportCoordinator.PICKER_MIME_TYPES)
+        }.onFailure {
+            Toast.makeText(
+                context,
+                "No file picker available on this device.",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+        Unit
     }
 
     val shareSelection: (List<RecordingEntity>) -> Unit = { items ->
@@ -403,6 +437,21 @@ fun LibraryScreen(
                     },
                     actions = {
                         FilledTonalIconButton(
+                            onClick = handleImportAudio,
+                            enabled = !importState.isImporting,
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            ),
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.UploadFile,
+                                contentDescription = "Import audio",
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        FilledTonalIconButton(
                             onClick = {
                                 haptics.tap()
                                 viewModel.toggleSearch()
@@ -518,6 +567,43 @@ fun LibraryScreen(
                     )
                 }
 
+                AnimatedVisibility(
+                    visible = importState.isImporting,
+                    enter = fadeIn(tween(if (reducedMotion) 0 else 180)),
+                    exit = fadeOut(tween(if (reducedMotion) 0 else 140)),
+                ) {
+                    LibraryImportBanner(
+                        currentIndex = importState.currentIndex,
+                        totalCount = importState.totalCount,
+                        currentFileName = importState.currentFileName,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = importState.statusMessage != null && !importState.isImporting,
+                    enter = fadeIn(tween(if (reducedMotion) 0 else 180)),
+                    exit = fadeOut(tween(if (reducedMotion) 0 else 140)),
+                ) {
+                    LibraryInfoBanner(
+                        message = importState.statusMessage.orEmpty(),
+                        onDismiss = viewModel::clearImportMessages,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = importState.errorMessage != null && !importState.isImporting,
+                    enter = fadeIn(tween(if (reducedMotion) 0 else 180)),
+                    exit = fadeOut(tween(if (reducedMotion) 0 else 140)),
+                ) {
+                    LibraryErrorBanner(
+                        message = importState.errorMessage.orEmpty(),
+                        onDismiss = viewModel::clearImportMessages,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                }
+
                 when {
                     !hasLoaded -> Unit
 
@@ -528,6 +614,8 @@ fun LibraryScreen(
                             isSearchResult = isSearching,
                             isGroupEmpty = !isSearching && isFilteredByGroup,
                             query = searchQuery,
+                            isImporting = importState.isImporting,
+                            onImportAudio = handleImportAudio,
                             onClearAction = {
                                 if (isSearching) viewModel.clearSearch()
                                 else viewModel.selectGroupFilter(GroupFilter.All)
@@ -1540,6 +1628,110 @@ private fun LibraryErrorBanner(
 }
 
 @Composable
+private fun LibraryImportBanner(
+    currentIndex: Int,
+    totalCount: Int,
+    currentFileName: String?,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(20.dp),
+                strokeWidth = 2.5.dp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = if (totalCount <= 1) {
+                        "Importing audio…"
+                    } else {
+                        "Importing $currentIndex of $totalCount…"
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                )
+                if (!currentFileName.isNullOrBlank()) {
+                    Text(
+                        text = currentFileName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryInfoBanner(
+    message: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shadowElevation = 0.dp,
+        tonalElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Check,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Dismiss message",
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun MetadataDot() {
     Text(
         text = "·",
@@ -1553,6 +1745,8 @@ private fun LibraryEmptyState(
     isSearchResult: Boolean,
     isGroupEmpty: Boolean,
     query: String,
+    isImporting: Boolean,
+    onImportAudio: () -> Unit,
     onClearAction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1594,24 +1788,79 @@ private fun LibraryEmptyState(
         Text(
             text = when {
                 isSearchResult -> "Nothing matched \"$query\" in your titles or transcripts."
-                isGroupEmpty -> "Tap Record to save directly here, or move existing recordings into this group."
-                else -> "Tap Record to start capturing immediately. Transcription runs privately on this device."
+                isGroupEmpty -> "Tap Record or import audio files to save directly into this group."
+                else -> "Tap Record to start capturing, or import audio files to transcribe privately on this device."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
-        if (isSearchResult || isGroupEmpty) {
-            Spacer(modifier = Modifier.height(20.dp))
-            FilledTonalButton(
-                onClick = onClearAction,
-                shape = CircleShape,
-                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-            ) {
-                Text(
-                    text = if (isSearchResult) "Clear search" else "Show all",
-                    style = MaterialTheme.typography.labelLarge,
-                )
+        Spacer(modifier = Modifier.height(20.dp))
+        when {
+            isSearchResult -> {
+                FilledTonalButton(
+                    onClick = onClearAction,
+                    shape = CircleShape,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text(
+                        text = "Clear search",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+            isGroupEmpty -> {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FilledTonalButton(
+                        onClick = onImportAudio,
+                        enabled = !isImporting,
+                        shape = CircleShape,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.UploadFile,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Import audio",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                    TextButton(
+                        onClick = onClearAction,
+                        shape = CircleShape,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Text(
+                            text = "Show all",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+            }
+            else -> {
+                FilledTonalButton(
+                    onClick = onImportAudio,
+                    enabled = !isImporting,
+                    shape = CircleShape,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.UploadFile,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Import audio",
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
             }
         }
     }

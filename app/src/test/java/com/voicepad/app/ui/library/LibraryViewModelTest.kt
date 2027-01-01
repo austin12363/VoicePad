@@ -188,6 +188,23 @@ class LibraryViewModelTest {
             }.toMutableMap()
         }
 
+        override suspend fun updateAudioMetadata(
+            id: String,
+            durationMs: Long,
+            waveformPeaksJson: String,
+        ) {
+            val existing = items.value[id] ?: return
+            items.value = items.value.toMutableMap().apply {
+                put(
+                    id,
+                    existing.copy(
+                        durationMs = durationMs,
+                        waveformPeaksJson = waveformPeaksJson,
+                    ),
+                )
+            }
+        }
+
         override suspend fun updateTranscriptionProgress(
             id: String,
             status: TranscriptionStatus,

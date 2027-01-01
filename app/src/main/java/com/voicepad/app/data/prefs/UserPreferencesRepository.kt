@@ -11,8 +11,12 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.voicepad.app.audio.AudioBitrateMode
 import com.voicepad.app.audio.AudioCodec
+import com.voicepad.app.audio.AudioEncodingEffort
+import com.voicepad.app.audio.AudioEncodingOptions
 import com.voicepad.app.audio.AudioInputPreset
+import com.voicepad.app.audio.AudioSampleRateMode
 import com.voicepad.app.model.WhisperModelVariant
 import com.voicepad.app.speech.WhisperTuningConfig
 import com.voicepad.app.speech.WhisperTuningPreset
@@ -47,6 +51,11 @@ class UserPreferencesRepository(
             val bitrateKbps = codec.clampBitrateKbps(
                 prefs[Keys.AUDIO_BITRATE_KBPS] ?: codec.defaultBitrateKbps,
             )
+            val encodingOptions = AudioEncodingOptions(
+                bitrateMode = AudioBitrateMode.fromName(prefs[Keys.AUDIO_BITRATE_MODE]),
+                effort = AudioEncodingEffort.fromName(prefs[Keys.AUDIO_ENCODING_EFFORT]),
+                sampleRateMode = AudioSampleRateMode.fromName(prefs[Keys.AUDIO_SAMPLE_RATE_MODE]),
+            )
             val modelVariantOverride = WhisperModelVariant.fromNameOrNull(
                 prefs[Keys.WHISPER_MODEL_VARIANT],
             )
@@ -79,6 +88,7 @@ class UserPreferencesRepository(
                 useAmoledDark = prefs[Keys.USE_AMOLED_DARK] ?: false,
                 audioCodec = codec,
                 audioBitrateKbps = bitrateKbps,
+                audioEncodingOptions = encodingOptions,
                 whisperModelVariantOverride = modelVariantOverride,
                 stereoRecordingOverride = prefs[Keys.STEREO_RECORDING_ENABLED],
                 audioInputPreset = inputPreset,
@@ -126,6 +136,26 @@ class UserPreferencesRepository(
         dataStore.edit { prefs ->
             val codec = AudioCodec.fromName(prefs[Keys.AUDIO_CODEC])
             prefs[Keys.AUDIO_BITRATE_KBPS] = codec.clampBitrateKbps(bitrateKbps)
+        }
+    }
+
+    suspend fun setAudioBitrateMode(mode: AudioBitrateMode) {
+        dataStore.edit { it[Keys.AUDIO_BITRATE_MODE] = mode.name }
+    }
+
+    suspend fun setAudioEncodingEffort(effort: AudioEncodingEffort) {
+        dataStore.edit { it[Keys.AUDIO_ENCODING_EFFORT] = effort.name }
+    }
+
+    suspend fun setAudioSampleRateMode(mode: AudioSampleRateMode) {
+        dataStore.edit { it[Keys.AUDIO_SAMPLE_RATE_MODE] = mode.name }
+    }
+
+    suspend fun resetAudioEncodingOptions() {
+        dataStore.edit { prefs ->
+            prefs.remove(Keys.AUDIO_BITRATE_MODE)
+            prefs.remove(Keys.AUDIO_ENCODING_EFFORT)
+            prefs.remove(Keys.AUDIO_SAMPLE_RATE_MODE)
         }
     }
 
@@ -235,6 +265,9 @@ class UserPreferencesRepository(
         val USE_AMOLED_DARK = booleanPreferencesKey("use_amoled_dark")
         val AUDIO_CODEC = stringPreferencesKey("audio_codec")
         val AUDIO_BITRATE_KBPS = intPreferencesKey("audio_bitrate_kbps")
+        val AUDIO_BITRATE_MODE = stringPreferencesKey("audio_bitrate_mode")
+        val AUDIO_ENCODING_EFFORT = stringPreferencesKey("audio_encoding_effort")
+        val AUDIO_SAMPLE_RATE_MODE = stringPreferencesKey("audio_sample_rate_mode")
         val WHISPER_MODEL_VARIANT = stringPreferencesKey("whisper_model_variant")
         val STEREO_RECORDING_ENABLED = booleanPreferencesKey("stereo_recording_enabled")
         val AUDIO_INPUT_PRESET = stringPreferencesKey("audio_input_preset")

@@ -29,6 +29,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.navigation
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.voicepad.app.audio.AudioImportEvent
 import com.voicepad.app.di.AppContainer
 import com.voicepad.app.ui.detail.DetailScreen
 import com.voicepad.app.ui.detail.DetailViewModel
@@ -90,6 +91,7 @@ private fun sharedSettingsViewModel(
             appUpdateManager = appContainer.appUpdateManager,
             speakerDiarizerEngine = appContainer.speakerDiarizerEngine,
             aiTitleEngine = appContainer.aiTitleEngine,
+            audioEncoderCapabilities = appContainer.audioEncoderCapabilities,
         ),
     )
 }
@@ -105,6 +107,19 @@ fun VoicePadNavHost(
     val navController = rememberNavController()
     val appContext = LocalContext.current.applicationContext
     val reducedMotion = LocalReducedMotion.current
+
+    LaunchedEffect(appContainer.audioImportCoordinator, startDestination) {
+        if (startDestination == Routes.ONBOARDING) return@LaunchedEffect
+        appContainer.audioImportCoordinator.events.collect { event ->
+            when (event) {
+                is AudioImportEvent.OpenRecording -> {
+                    navController.navigate(Routes.detail(event.recordingId)) {
+                        launchSingleTop = true
+                    }
+                }
+            }
+        }
+    }
 
     LaunchedEffect(pendingDestination, startDestination) {
         val destination = pendingDestination ?: return@LaunchedEffect
@@ -234,6 +249,7 @@ fun VoicePadNavHost(
                             recordingRepository = appContainer.recordingRepository,
                             recorderController = appContainer.recorderController,
                             recordingSaveCoordinator = appContainer.recordingSaveCoordinator,
+                            audioImportCoordinator = appContainer.audioImportCoordinator,
                             userPreferencesRepository = appContainer.userPreferencesRepository,
                             microphoneCapabilities = appContainer.microphoneCapabilities,
                         ),

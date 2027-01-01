@@ -103,3 +103,12 @@ fun sanitizeFileName(title: String, maxLength: Int = 60): String {
     }
     return truncated.ifEmpty { "recording" }
 }
+
+/**
+ * Computes a `0..100` transcription completion percentage from stored progress/total
+ * counters, returning `null` while audio is still being prepared (`total <= 0`).
+ */
+fun computeTranscriptionPercent(progress: Int, total: Int): Int? {
+    if (total <= 0) return null
+    return ((progress.toLong().coerceIn(0L, total.toLong()) * 100L) / total.toLong()).toInt()
+}

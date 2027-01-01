@@ -66,6 +66,36 @@ object WaveformNormalizer {
         return result
     }
 
+    /**
+     * Computes representative waveform bars (`0.05f..1.0f`) directly from mono normalized
+     * float PCM samples (`-1f..1f`), using the same dBFS curve as live microphone capture.
+     */
+    fun computePeaksFromPcm(samples: FloatArray, targetBars: Int = 64): List<Float> {
+        if (samples.isEmpty() || targetBars <= 0) return emptyList()
+        val bucketCount = minOf(targetBars, samples.size)
+        val result = ArrayList<Float>(bucketCount)
+        val total = samples.size
+        for (bucket in 0 until bucketCount) {
+            val start = ((bucket.toLong() * total) / bucketCount).toInt()
+            val end = (((bucket + 1).toLong() * total) / bucketCount).toInt()
+                .coerceAtLeast(start + 1)
+                .coerceAtMost(total)
+            var sumSq = 0.0
+            val count = end - start
+            for (i in start until end) {
+                val sample = samples[i]
+                if (sample.isFinite()) {
+                    val clamped = sample.toDouble().coerceIn(-1.0, 1.0)
+                    sumSq += clamped * clamped
+                }
+            }
+            val rms = if (count > 0) sqrt(sumSq / count) else 0.0
+            val rawAmplitude = (rms * MAX_RAW_AMPLITUDE).toInt().coerceIn(0, MAX_RAW_AMPLITUDE.toInt())
+            result.add(normalizeAmplitude(rawAmplitude))
+        }
+        return result
+    }
+
     private fun sanitizeBar(value: Float): Float {
         if (!value.isFinite()) return MIN_BAR_HEIGHT
         return value.coerceIn(MIN_BAR_HEIGHT, MAX_BAR_HEIGHT)

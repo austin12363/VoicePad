@@ -359,6 +359,20 @@ class RecordingRepositoryTest {
             }
         }
 
+        override suspend fun updateAudioMetadata(
+            id: String,
+            durationMs: Long,
+            waveformPeaksJson: String,
+        ) {
+            val current = state.value[id] ?: return
+            state.value = state.value + (
+                id to current.copy(
+                    durationMs = durationMs,
+                    waveformPeaksJson = waveformPeaksJson,
+                )
+                )
+        }
+
         override suspend fun updateTranscriptionProgress(
             id: String,
             status: TranscriptionStatus,

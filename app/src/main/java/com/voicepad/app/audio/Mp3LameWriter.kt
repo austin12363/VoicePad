@@ -30,6 +30,7 @@ class Mp3LameWriter(
     override val sampleRateHz: Int,
     override val bitrateKbps: Int,
     channelCount: Int = 1,
+    encodingOptions: AudioEncodingOptions = AudioEncodingOptions(),
 ) : AudioFileWriter {
 
     override val channelCount: Int = channelCount.coerceIn(1, 2)
@@ -77,16 +78,17 @@ class Mp3LameWriter(
         gfp.in_samplerate = sampleRateHz
         gfp.out_samplerate = outSampleRate
         gfp.mode = if (this.channelCount == 2) MPEGMode.JOINT_STEREO else MPEGMode.MONO
-        gfp.quality = 5
+        gfp.quality = encodingOptions.effort.lameQuality
         gfp.bWriteVbrTag = false
         gfp.write_id3tag_automatic = false
 
         val standardRates = if (outSampleRate >= 32_000) MPEG1_BITRATES else MPEG2_BITRATES
-        if (clampedBitrate in standardRates) {
+        val useCbr = encodingOptions.bitrateMode == AudioBitrateMode.CBR && clampedBitrate in standardRates
+        if (useCbr) {
             gfp.VBR = VbrMode.vbr_off
             gfp.brate = clampedBitrate
         } else {
-            // Use ABR for arbitrary custom kbps values that aren't exact MPEG frame steps.
+            // Use ABR for Smart VBR and for non-standard rates like 168 kbps that aren't exact MPEG frame steps.
             val minRate = standardRates.first()
             val maxRate = standardRates.last()
             val targetAbr = clampedBitrate.coerceIn(minRate, maxRate)

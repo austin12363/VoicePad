@@ -19,9 +19,11 @@ import com.voicepad.app.audio.AudioChunk
 import com.voicepad.app.audio.AudioChunker
 import com.voicepad.app.audio.AudioResampler
 import com.voicepad.app.audio.OpusToPcmDecoder
+import com.voicepad.app.audio.WaveformNormalizer
 import com.voicepad.app.data.db.TranscriptSegment
 import com.voicepad.app.data.db.TranscriptionStatus
 import com.voicepad.app.data.db.buildFullTranscript
+import com.voicepad.app.data.db.encodeWaveformPeaks
 import com.voicepad.app.data.prefs.UserPreferencesRepository
 import com.voicepad.app.model.DeviceTier
 import com.voicepad.app.model.WhisperLanguages
@@ -80,7 +82,7 @@ class TranscriptionWorker(
         promoteToForeground(
             recordingId = recordingId,
             title = recording.title,
-            contentText = "Preparing audio for transcription…",
+            contentText = "Preparing audio…",
             progress = 0,
             max = 0,
             indeterminate = true,
@@ -132,9 +134,33 @@ class TranscriptionWorker(
 
             currentCoroutineContext().ensureActive()
             val isLowRamTier = capabilities.tier == DeviceTier.ENTRY_LOW_RAM
-            val chunks = loadResampledChunks(audioFile, tuning)
+            val needsWaveform = recording.waveformPeaksJson.isBlank() || recording.waveformPeaksJson == "[]"
+            val loadedAudio = loadResampledChunksAndMetadata(
+                audioFile = audioFile,
+                tuning = tuning,
+                computeWaveform = needsWaveform,
+            )
             currentCoroutineContext().ensureActive()
 
+            if (recording.durationMs <= 0L || (needsWaveform && !loadedAudio.waveformPeaks.isNullOrEmpty())) {
+                val resolvedDurationMs = if (recording.durationMs > 0L) {
+                    recording.durationMs
+                } else {
+                    loadedAudio.decodedDurationMs
+                }
+                val resolvedPeaksJson = if (needsWaveform && !loadedAudio.waveformPeaks.isNullOrEmpty()) {
+                    encodeWaveformPeaks(loadedAudio.waveformPeaks)
+                } else {
+                    recording.waveformPeaksJson
+                }
+                repository.updateAudioMetadata(
+                    id = recordingId,
+                    durationMs = resolvedDurationMs,
+                    waveformPeaksJson = resolvedPeaksJson,
+                )
+            }
+
+            val chunks = loadedAudio.chunks
             if (chunks.isEmpty()) {
                 val resolvedLanguage = requestedLanguage.ifBlank { recording.languageCode }
                 repository.saveTranscriptionResult(
@@ -164,28 +190,31 @@ class TranscriptionWorker(
             val segments = mutableListOf<TranscriptSegment>()
             val detectedLanguageCounts = linkedMapOf<String, Int>()
             val totalChunks = chunks.size
+            val totalAudioMs = chunks
+                .sumOf { ((it?.endMs ?: 0L) - (it?.startMs ?: 0L)).coerceAtLeast(1L) }
+                .coerceAtLeast(1L)
+            var completedAudioMs = 0L
+
+            repository.updateTranscriptionProgress(
+                id = recordingId,
+                status = TranscriptionStatus.TRANSCRIBING,
+                progressChunk = 0,
+                totalChunks = 100,
+                errorMessage = null,
+            )
+            updateNotification(
+                recordingId = recordingId,
+                title = recording.title,
+                contentText = "Transcribing… 0%",
+                progress = 0,
+                max = 100,
+                indeterminate = false,
+            )
 
             try {
                 for (i in chunks.indices) {
                     currentCoroutineContext().ensureActive()
                     val chunk = chunks[i] ?: continue
-                    val displayPart = i + 1
-
-                    repository.updateTranscriptionProgress(
-                        id = recordingId,
-                        status = TranscriptionStatus.TRANSCRIBING,
-                        progressChunk = displayPart,
-                        totalChunks = totalChunks,
-                        errorMessage = null,
-                    )
-                    updateNotification(
-                        recordingId = recordingId,
-                        title = recording.title,
-                        contentText = "Transcribing part $displayPart of $totalChunks…",
-                        progress = displayPart - 1,
-                        max = totalChunks,
-                        indeterminate = false,
-                    )
 
                     val chunkResult = whisperEngine.transcribeChunk(
                         samples16k = chunk.samples,
@@ -231,6 +260,14 @@ class TranscriptionWorker(
                         chunks[i] = null
                     }
 
+                    completedAudioMs += (chunk.endMs - chunk.startMs).coerceAtLeast(1L)
+                    val percent = computeWeightedProgressPercent(
+                        completedAudioMs = completedAudioMs,
+                        totalAudioMs = totalAudioMs,
+                        completedChunks = i + 1,
+                        totalChunks = totalChunks,
+                    )
+
                     if (keepText && alignedTiming != null) {
                         segments += TranscriptSegment(
                             startMs = alignedTiming.trimmedStartMs,
@@ -254,10 +291,27 @@ class TranscriptionWorker(
                             id = recordingId,
                             segments = segments.toList(),
                             languageCode = partialLanguage,
-                            progressChunk = displayPart,
-                            totalChunks = totalChunks,
+                            progressChunk = percent,
+                            totalChunks = 100,
+                        )
+                    } else {
+                        repository.updateTranscriptionProgress(
+                            id = recordingId,
+                            status = TranscriptionStatus.TRANSCRIBING,
+                            progressChunk = percent,
+                            totalChunks = 100,
+                            errorMessage = null,
                         )
                     }
+
+                    updateNotification(
+                        recordingId = recordingId,
+                        title = recording.title,
+                        contentText = "Transcribing… $percent%",
+                        progress = percent,
+                        max = 100,
+                        indeterminate = false,
+                    )
                 }
             } finally {
                 if (speakerDiarizer != null && speakerClusterer != null) {
@@ -339,24 +393,41 @@ class TranscriptionWorker(
     }
 
     /**
-     * Scopes the full decoded audio buffer and resampled 16 kHz buffer separately so
-     * they can be reclaimed immediately once sliced into utterance chunks.
+     * Decodes audio via streaming 16 kHz resampling, optionally computes waveform peaks
+     * for imported files, and slices into utterance chunks so the full PCM buffer is
+     * immediately eligible for GC on return.
      */
-    private fun loadResampledChunks(
+    private fun loadResampledChunksAndMetadata(
         audioFile: File,
         tuning: WhisperTuningConfig,
-    ): MutableList<AudioChunk?> {
-        val samples16k = run {
-            val decoded = OpusToPcmDecoder.decodeOggOpus(audioFile)
-            AudioResampler.resampleTo16kHz(decoded.samples, decoded.sampleRate)
+        computeWaveform: Boolean,
+    ): LoadedAudioChunks {
+        val samples16k = OpusToPcmDecoder.decodeTo16kHz(audioFile)
+        val decodedDurationMs = ((samples16k.size.toLong() * 1_000L) / AudioResampler.WHISPER_SAMPLE_RATE.toLong())
+            .coerceAtLeast(1L)
+        val peaks = if (computeWaveform) {
+            WaveformNormalizer.computePeaksFromPcm(samples16k, targetBars = 64)
+        } else {
+            null
         }
-        return AudioChunker.chunkByUtterances(
+        val chunks: MutableList<AudioChunk?> = AudioChunker.chunkByUtterances(
             samples16k = samples16k,
             targetChunkSeconds = tuning.targetChunkSeconds,
             maxChunkSeconds = tuning.maxChunkSeconds,
             pauseMs = tuning.pauseMs,
         ).toMutableList()
+        return LoadedAudioChunks(
+            chunks = chunks,
+            decodedDurationMs = decodedDurationMs,
+            waveformPeaks = peaks,
+        )
     }
+
+    private data class LoadedAudioChunks(
+        val chunks: MutableList<AudioChunk?>,
+        val decodedDurationMs: Long,
+        val waveformPeaks: List<Float>?,
+    )
 
     private suspend fun promoteToForeground(
         recordingId: String,
@@ -523,6 +594,23 @@ class TranscriptionWorker(
         const val KEY_TASK = "task"
 
         private const val TAG = "TranscriptionWorker"
+
+        internal fun computeWeightedProgressPercent(
+            completedAudioMs: Long,
+            totalAudioMs: Long,
+            completedChunks: Int,
+            totalChunks: Int,
+        ): Int {
+            if (totalChunks <= 0) return 0
+            if (completedChunks >= totalChunks) return 100
+            if (completedChunks <= 0) return 0
+            val raw = if (totalAudioMs > 0L) {
+                ((completedAudioMs.coerceIn(0L, totalAudioMs) * 100L) / totalAudioMs).toInt()
+            } else {
+                ((completedChunks.toLong() * 100L) / totalChunks.toLong()).toInt()
+            }
+            return raw.coerceIn(1, 99)
+        }
 
         internal fun resolveAutoLanguageCode(counts: Map<String, Int>): String {
             if (counts.isEmpty()) return ""

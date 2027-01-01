@@ -40,12 +40,15 @@ import kotlinx.coroutines.withContext
 
 /**
  * Foreground microphone recording service powered by a single [AudioRecord]
- * PCM capture stream encoding directly to Opus `.ogg`, AAC `.m4a`, or MP3 `.mp3`
+ * PCM capture stream encoding directly to Opus `.ogg`, xHE-AAC/AAC `.m4a`, or MP3 `.mp3`
  * in mono or true stereo with graceful fallback and smooth 20 Hz waveform sampling.
  */
 class AudioRecorderService : LifecycleService() {
 
     private val controller: RecorderController by lazy { RecorderController.getInstance(applicationContext) }
+    private val encoderCapabilities: AudioEncoderCapabilities by lazy {
+        AudioEncoderCapabilitiesDetector.detect()
+    }
     private val audioManager: AudioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     private val notificationManager: NotificationManager by lazy {
         getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -130,6 +133,11 @@ class AudioRecorderService : LifecycleService() {
         )
         val requestedChannels = intent.getIntExtra(EXTRA_CHANNEL_COUNT, 1).coerceIn(1, 2)
         val requestedPreset = AudioInputPreset.fromName(intent.getStringExtra(EXTRA_INPUT_PRESET))
+        val encodingOptions = AudioEncodingOptions(
+            bitrateMode = AudioBitrateMode.fromName(intent.getStringExtra(EXTRA_BITRATE_MODE)),
+            effort = AudioEncodingEffort.fromName(intent.getStringExtra(EXTRA_ENCODING_EFFORT)),
+            sampleRateMode = AudioSampleRateMode.fromName(intent.getStringExtra(EXTRA_SAMPLE_RATE_MODE)),
+        )
         val targetGroupId = intent.getStringExtra(EXTRA_TARGET_GROUP_ID)?.takeIf { it.isNotBlank() }
         val languageCode = intent.getStringExtra(EXTRA_LANGUAGE_CODE).orEmpty().trim()
         val task = intent.getStringExtra(EXTRA_TASK).orEmpty().ifBlank { "transcribe" }
@@ -172,6 +180,7 @@ class AudioRecorderService : LifecycleService() {
                 bitrateKbps = bitrateKbps,
                 requestedChannels = requestedChannels,
                 requestedPreset = requestedPreset,
+                encodingOptions = encodingOptions,
             )
         } catch (t: Throwable) {
             abandonAudioFocus()
@@ -227,6 +236,7 @@ class AudioRecorderService : LifecycleService() {
         bitrateKbps: Int,
         requestedChannels: Int,
         requestedPreset: AudioInputPreset,
+        encodingOptions: AudioEncodingOptions,
     ): CaptureInitResult {
         val candidatePairs = buildList {
             add(requestedChannels to requestedPreset)
@@ -237,10 +247,17 @@ class AudioRecorderService : LifecycleService() {
                 add(1 to AudioInputPreset.STANDARD)
             }
         }
+        val detectedCapabilities = encoderCapabilities
+        val useXheAac = codec == AudioCodec.AAC && detectedCapabilities.supportsXheAac
 
         var lastError: Throwable? = null
         for ((channels, preset) in candidatePairs) {
-            val sampleRateHz = codec.captureSampleRateHz(bitrateKbps, channels)
+            val sampleRateHz = codec.captureSampleRateHz(
+                bitrateKbps = bitrateKbps,
+                channelCount = channels,
+                sampleRateMode = encodingOptions.sampleRateMode,
+                useXheAac = useXheAac,
+            )
             val channelConfig = if (channels == 2) {
                 AudioFormat.CHANNEL_IN_STEREO
             } else {
@@ -287,6 +304,8 @@ class AudioRecorderService : LifecycleService() {
                     sampleRateHz = sampleRateHz,
                     bitrateKbps = bitrateKbps,
                     channelCount = channels,
+                    encodingOptions = encodingOptions,
+                    encoderCapabilities = detectedCapabilities,
                 )
             } catch (t: Throwable) {
                 runCatching { candidateRecord.release() }
@@ -828,6 +847,9 @@ class AudioRecorderService : LifecycleService() {
         const val EXTRA_TARGET_GROUP_ID = "extra_target_group_id"
         const val EXTRA_LANGUAGE_CODE = "extra_language_code"
         const val EXTRA_TASK = "extra_task"
+        const val EXTRA_BITRATE_MODE = "extra_bitrate_mode"
+        const val EXTRA_ENCODING_EFFORT = "extra_encoding_effort"
+        const val EXTRA_SAMPLE_RATE_MODE = "extra_sample_rate_mode"
 
         const val CHANNEL_ID = VoicePadNotifications.CHANNEL_RECORDING_LIVE
         const val NOTIFICATION_ID = 1001

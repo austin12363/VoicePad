@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.voicepad.app.data.db.TranscriptionStatus
 import com.voicepad.app.model.WhisperLanguages
 import com.voicepad.app.ui.theme.LocalReducedMotion
+import com.voicepad.app.util.computeTranscriptionPercent
 import com.voicepad.app.util.formatFileSize
 
 /**
@@ -116,11 +117,8 @@ fun TranscriptionStatusBadge(
     val label = when (status) {
         TranscriptionStatus.QUEUED -> "Queued"
         TranscriptionStatus.TRANSCRIBING -> {
-            if (totalChunks > 0) {
-                "Transcribing ${progressChunk.coerceIn(1, totalChunks)}/$totalChunks"
-            } else {
-                "Transcribing"
-            }
+            val percent = computeTranscriptionPercent(progressChunk, totalChunks)
+            if (percent != null) "Transcribing $percent%" else "Transcribing"
         }
         TranscriptionStatus.COMPLETED -> "Ready"
         TranscriptionStatus.FAILED -> "Failed"

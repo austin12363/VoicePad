@@ -15,23 +15,32 @@ class Mp3LameWriterTest {
 
     @Test
     fun encodesStandardAndCustomBitratesToValidMp3Frames() {
-        val cases = listOf(
-            24 to 16_000, // MPEG-2 low bitrate
-            32 to 48_000, // MPEG-1 preset
-            64 to 48_000, // MPEG-1 default
-            75 to 48_000, // Custom non-standard ABR bitrate
-            128 to 48_000, // MPEG-1 high preset
+        data class Case(
+            val label: String,
+            val bitrateKbps: Int,
+            val sampleRateHz: Int,
+            val options: AudioEncodingOptions = AudioEncodingOptions(),
         )
 
-        cases.forEach { (bitrateKbps, sampleRateHz) ->
-            val outFile = tempFolder.newFile("test_${bitrateKbps}.mp3")
-            val pcm = generateSinePcm(sampleRateHz, durationMs = 1_500L, freqHz = 440.0)
+        val cases = listOf(
+            Case("low_vbr", 24, 16_000, AudioEncodingOptions(AudioBitrateMode.VBR, AudioEncodingEffort.MAX_QUALITY)),
+            Case("standard_cbr_128", 128, 48_000, AudioEncodingOptions(AudioBitrateMode.CBR, AudioEncodingEffort.BALANCED)),
+            Case("nonstandard_cbr_fallback_168", 168, 48_000, AudioEncodingOptions(AudioBitrateMode.CBR, AudioEncodingEffort.MAX_QUALITY)),
+            Case("nonstandard_vbr_168_fast", 168, 48_000, AudioEncodingOptions(AudioBitrateMode.VBR, AudioEncodingEffort.FAST)),
+            Case("studio_vbr_256", 256, 48_000, AudioEncodingOptions(AudioBitrateMode.VBR, AudioEncodingEffort.MAX_QUALITY)),
+            Case("studio_cbr_256_fast", 256, 48_000, AudioEncodingOptions(AudioBitrateMode.CBR, AudioEncodingEffort.FAST)),
+        )
+
+        cases.forEach { case ->
+            val outFile = tempFolder.newFile("test_${case.label}.mp3")
+            val pcm = generateSinePcm(case.sampleRateHz, durationMs = 1_500L, freqHz = 440.0)
             val writer = Mp3LameWriter(
                 outputFile = outFile,
-                sampleRateHz = sampleRateHz,
-                bitrateKbps = bitrateKbps,
+                sampleRateHz = case.sampleRateHz,
+                bitrateKbps = case.bitrateKbps,
+                encodingOptions = case.options,
             )
-            val chunkSize = sampleRateHz / 25
+            val chunkSize = case.sampleRateHz / 25
             var offset = 0
             while (offset < pcm.size) {
                 val count = minOf(chunkSize, pcm.size - offset)
@@ -42,10 +51,10 @@ class Mp3LameWriterTest {
             writer.finish()
 
             val bytes = outFile.readBytes()
-            assertTrue("Expected non-empty MP3 for $bitrateKbps kbps", bytes.size > 512)
+            assertTrue("Expected non-empty MP3 for ${case.label}", bytes.size > 512)
             // Verify valid MPEG audio frame sync word (first 11 bits set: 0xFF and top 3 bits 0xE0).
-            assertEquals("Invalid frame sync byte0 for $bitrateKbps kbps", 0xFF, bytes[0].toInt() and 0xFF)
-            assertEquals("Invalid frame sync byte1 for $bitrateKbps kbps", 0xE0, bytes[1].toInt() and 0xE0)
+            assertEquals("Invalid frame sync byte0 for ${case.label}", 0xFF, bytes[0].toInt() and 0xFF)
+            assertEquals("Invalid frame sync byte1 for ${case.label}", 0xE0, bytes[1].toInt() and 0xE0)
         }
     }
 
@@ -63,8 +72,12 @@ class Mp3LameWriterTest {
         val writer = Mp3LameWriter(
             outputFile = outFile,
             sampleRateHz = sampleRateHz,
-            bitrateKbps = 128,
+            bitrateKbps = 168,
             channelCount = 2,
+            encodingOptions = AudioEncodingOptions(
+                bitrateMode = AudioBitrateMode.VBR,
+                effort = AudioEncodingEffort.MAX_QUALITY,
+            ),
         )
         val chunkShorts = 2_048
         var offset = 0

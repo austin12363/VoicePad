@@ -24,6 +24,8 @@ object AudioFileWriterFactory {
         sampleRateHz: Int,
         bitrateKbps: Int,
         channelCount: Int = 1,
+        encodingOptions: AudioEncodingOptions = AudioEncodingOptions(),
+        encoderCapabilities: AudioEncoderCapabilities = AudioEncoderCapabilities(),
     ): AudioFileWriter {
         val clampedBitrate = codec.clampBitrateKbps(bitrateKbps)
         val safeChannels = channelCount.coerceIn(1, 2)
@@ -34,6 +36,8 @@ object AudioFileWriterFactory {
                 sampleRateHz = sampleRateHz,
                 bitrateKbps = clampedBitrate,
                 channelCount = safeChannels,
+                encodingOptions = encodingOptions,
+                encoderCapabilities = encoderCapabilities,
             )
             AudioCodec.AAC -> MediaCodecAudioWriter(
                 codec = AudioCodec.AAC,
@@ -41,12 +45,15 @@ object AudioFileWriterFactory {
                 sampleRateHz = sampleRateHz,
                 bitrateKbps = clampedBitrate,
                 channelCount = safeChannels,
+                encodingOptions = encodingOptions,
+                encoderCapabilities = encoderCapabilities,
             )
             AudioCodec.MP3 -> Mp3LameWriter(
                 outputFile = outputFile,
                 sampleRateHz = sampleRateHz,
                 bitrateKbps = clampedBitrate,
                 channelCount = safeChannels,
+                encodingOptions = encodingOptions,
             )
         }
     }

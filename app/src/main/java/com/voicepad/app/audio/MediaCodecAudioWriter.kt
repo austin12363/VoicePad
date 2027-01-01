@@ -2,15 +2,18 @@ package com.voicepad.app.audio
 
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
+import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.Build
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteOrder
 
 /**
  * Hardware/platform [MediaCodec] + [MediaMuxer] streaming encoder supporting
- * Ogg/Opus (`.ogg`) and MP4/AAC-LC (`.m4a`) from mono or interleaved stereo 16-bit PCM input.
+ * Ogg/Opus (`.ogg`) and MP4/xHE-AAC with HE-AAC/AAC-LC fallback (`.m4a`)
+ * from mono or interleaved stereo 16-bit PCM input.
  */
 class MediaCodecAudioWriter(
     private val codec: AudioCodec,
@@ -18,6 +21,8 @@ class MediaCodecAudioWriter(
     override val sampleRateHz: Int,
     override val bitrateKbps: Int,
     channelCount: Int = 1,
+    encodingOptions: AudioEncodingOptions = AudioEncodingOptions(),
+    encoderCapabilities: AudioEncoderCapabilities = AudioEncoderCapabilities(),
 ) : AudioFileWriter {
 
     override val channelCount: Int = channelCount.coerceIn(1, 2)
@@ -40,33 +45,31 @@ class MediaCodecAudioWriter(
         }
         outputFile.parentFile?.mkdirs()
 
-        val mime = when (codec) {
-            AudioCodec.OPUS -> MediaFormat.MIMETYPE_AUDIO_OPUS
-            AudioCodec.AAC -> MediaFormat.MIMETYPE_AUDIO_AAC
-            AudioCodec.MP3 -> error("Unsupported codec: $codec")
-        }
-
         val maxInputBytes = maxOf(16_384, (sampleRateHz / 5) * bytesPerFrame)
-        val format = MediaFormat.createAudioFormat(mime, sampleRateHz, this.channelCount).apply {
-            setInteger(MediaFormat.KEY_BIT_RATE, bitrateKbps * 1_000)
-            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxInputBytes)
-            if (codec == AudioCodec.AAC) {
-                // AAC-LC avoids Android 9-14 HE-AAC encoder bugs flagged by ffmpeg/VLC.
-                setInteger(
-                    MediaFormat.KEY_AAC_PROFILE,
-                    MediaCodecInfo.CodecProfileLevel.AACObjectLC,
-                )
-            }
-        }
 
         var createdCodec: MediaCodec? = null
         var createdRaf: RandomAccessFile? = null
         var createdMuxer: MediaMuxer? = null
         try {
-            val encoder = MediaCodec.createEncoderByType(mime)
+            val encoder = when (codec) {
+                AudioCodec.OPUS -> createOpusEncoder(
+                    sampleRateHz = sampleRateHz,
+                    channelCount = this.channelCount,
+                    bitrateKbps = bitrateKbps,
+                    maxInputBytes = maxInputBytes,
+                    encodingOptions = encodingOptions,
+                    capabilities = encoderCapabilities,
+                )
+                AudioCodec.AAC -> createAacEncoder(
+                    sampleRateHz = sampleRateHz,
+                    channelCount = this.channelCount,
+                    bitrateKbps = bitrateKbps,
+                    maxInputBytes = maxInputBytes,
+                    capabilities = encoderCapabilities,
+                )
+                AudioCodec.MP3 -> error("Unsupported codec: $codec")
+            }
             createdCodec = encoder
-            encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            encoder.start()
 
             if (codec == AudioCodec.OPUS) {
                 val raf = RandomAccessFile(outputFile, "rw")
@@ -90,6 +93,162 @@ class MediaCodecAudioWriter(
             outputFile.delete()
             throw t
         }
+    }
+
+    private fun createOpusEncoder(
+        sampleRateHz: Int,
+        channelCount: Int,
+        bitrateKbps: Int,
+        maxInputBytes: Int,
+        encodingOptions: AudioEncodingOptions,
+        capabilities: AudioEncoderCapabilities,
+    ): MediaCodec {
+        val mime = MediaFormat.MIMETYPE_AUDIO_OPUS
+        val basicFormat = MediaFormat.createAudioFormat(mime, sampleRateHz, channelCount).apply {
+            setInteger(MediaFormat.KEY_BIT_RATE, bitrateKbps * 1_000)
+            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxInputBytes)
+        }
+        val preferredFormat = MediaFormat.createAudioFormat(mime, sampleRateHz, channelCount).apply {
+            setInteger(MediaFormat.KEY_BIT_RATE, bitrateKbps * 1_000)
+            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxInputBytes)
+            val complexity = encodingOptions.effort.opusComplexity.coerceIn(
+                capabilities.opusComplexityMin,
+                capabilities.opusComplexityMax,
+            )
+            setInteger(MediaFormat.KEY_COMPLEXITY, complexity)
+            when (encodingOptions.bitrateMode) {
+                AudioBitrateMode.CBR -> {
+                    setInteger(
+                        MediaFormat.KEY_BITRATE_MODE,
+                        MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR,
+                    )
+                }
+                AudioBitrateMode.VBR -> {
+                    if (capabilities.opusSupportsVbr) {
+                        setInteger(
+                            MediaFormat.KEY_BITRATE_MODE,
+                            MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR,
+                        )
+                    }
+                    // When omitted on c2.android.opus.encoder, libopus defaults to native VBR.
+                }
+            }
+        }
+
+        val preferredResult = runCatching {
+            val encoder = MediaCodec.createEncoderByType(mime)
+            try {
+                encoder.configure(preferredFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                encoder.start()
+                encoder
+            } catch (t: Throwable) {
+                runCatching { encoder.release() }
+                throw t
+            }
+        }
+        if (preferredResult.isSuccess) {
+            return preferredResult.getOrThrow()
+        }
+
+        val fallback = MediaCodec.createEncoderByType(mime)
+        try {
+            fallback.configure(basicFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            fallback.start()
+            return fallback
+        } catch (t: Throwable) {
+            runCatching { fallback.release() }
+            throw t
+        }
+    }
+
+    private fun createAacEncoder(
+        sampleRateHz: Int,
+        channelCount: Int,
+        bitrateKbps: Int,
+        maxInputBytes: Int,
+        capabilities: AudioEncoderCapabilities,
+    ): MediaCodec {
+        val mime = MediaFormat.MIMETYPE_AUDIO_AAC
+        val canUseXheAacApi = Build.VERSION.SDK_INT >= 37 &&
+            Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.CINNAMON_BUN_1
+
+        data class AacCandidate(
+            val profile: Int,
+            val effectiveBitrateKbps: Int,
+            val useCodecListFinder: Boolean,
+        )
+
+        val candidates = buildList {
+            if (canUseXheAacApi &&
+                capabilities.supportsXheAac &&
+                (sampleRateHz == 44_100 || sampleRateHz == 48_000)
+            ) {
+                add(
+                    AacCandidate(
+                        profile = MediaCodecInfo.CodecProfileLevel.AACObjectXHE,
+                        effectiveBitrateKbps = bitrateKbps.coerceIn(
+                            capabilities.xheAacMinBitrateKbps,
+                            capabilities.xheAacMaxBitrateKbps,
+                        ),
+                        useCodecListFinder = true,
+                    ),
+                )
+            }
+            if (capabilities.supportsHeAac && bitrateKbps <= 48) {
+                add(
+                    AacCandidate(
+                        profile = MediaCodecInfo.CodecProfileLevel.AACObjectHE,
+                        effectiveBitrateKbps = maxOf(
+                            bitrateKbps,
+                            if (channelCount == 2) 24 else 16,
+                        ),
+                        useCodecListFinder = false,
+                    ),
+                )
+            }
+            add(
+                AacCandidate(
+                    profile = MediaCodecInfo.CodecProfileLevel.AACObjectLC,
+                    effectiveBitrateKbps = maxOf(
+                        bitrateKbps,
+                        if (channelCount == 2) 32 else 16,
+                    ),
+                    useCodecListFinder = false,
+                ),
+            )
+        }
+
+        val codecList = if (candidates.any { it.useCodecListFinder }) {
+            runCatching { MediaCodecList(MediaCodecList.REGULAR_CODECS) }.getOrNull()
+        } else {
+            null
+        }
+
+        var lastError: Throwable? = null
+        for (candidate in candidates) {
+            val format = MediaFormat.createAudioFormat(mime, sampleRateHz, channelCount).apply {
+                setInteger(MediaFormat.KEY_BIT_RATE, candidate.effectiveBitrateKbps * 1_000)
+                setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxInputBytes)
+                setInteger(MediaFormat.KEY_AAC_PROFILE, candidate.profile)
+            }
+            var encoder: MediaCodec? = null
+            try {
+                encoder = if (candidate.useCodecListFinder) {
+                    val encoderName = codecList?.findEncoderForFormat(format)
+                        ?: throw IllegalStateException("No encoder found for AAC profile ${candidate.profile}")
+                    MediaCodec.createByCodecName(encoderName)
+                } else {
+                    MediaCodec.createEncoderByType(mime)
+                }
+                encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                encoder.start()
+                return encoder
+            } catch (t: Throwable) {
+                runCatching { encoder?.release() }
+                lastError = t
+            }
+        }
+        throw lastError ?: IllegalStateException("Could not initialize AAC encoder")
     }
 
     override fun writePcm(samples: ShortArray, count: Int) {

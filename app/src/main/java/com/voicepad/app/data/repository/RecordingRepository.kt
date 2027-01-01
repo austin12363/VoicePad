@@ -122,6 +122,18 @@ class RecordingRepository(
         )
     }
 
+    suspend fun updateAudioMetadata(
+        id: String,
+        durationMs: Long,
+        waveformPeaksJson: String,
+    ) {
+        dao.updateAudioMetadata(
+            id = id,
+            durationMs = durationMs.coerceAtLeast(0L),
+            waveformPeaksJson = waveformPeaksJson,
+        )
+    }
+
     suspend fun updateTranscriptionProgress(
         id: String,
         status: TranscriptionStatus,

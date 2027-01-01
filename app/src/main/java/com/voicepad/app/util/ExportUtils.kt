@@ -44,12 +44,11 @@ object ExportUtils {
             error("Audio file not found on device.")
         }
 
-        val codec = AudioCodec.fromFilePath(recording.filePath)
         val authority = "${context.packageName}$FILE_PROVIDER_SUFFIX"
         val contentUri = FileProvider.getUriForFile(context, authority, audioFile)
 
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = codec.mimeType
+            type = AudioCodec.mimeTypeForPath(recording.filePath)
             putExtra(Intent.EXTRA_STREAM, contentUri)
             putExtra(Intent.EXTRA_SUBJECT, recording.title)
             clipData = ClipData.newRawUri(recording.title, contentUri)

@@ -381,9 +381,9 @@ fun DetailScreen(
 
                             Spacer(modifier = Modifier.height(16.dp))
 
-                            val recordingCodec = AudioCodec.fromFilePath(recording.filePath)
+                            val recordingExt = AudioCodec.fileExtensionForPath(recording.filePath)
                             ActionChipRow(
-                                shareLabel = "Share .${recordingCodec.fileExtension}",
+                                shareLabel = "Share .$recordingExt",
                                 canCopy = hasTranscriptText,
                                 canExport = hasTranscriptText,
                                 canEdit = canEditTranscript,
@@ -844,17 +844,17 @@ private fun MetadataRow(
     onClickLanguage: () -> Unit,
 ) {
     val context = LocalContext.current
-    val recordingCodec = remember(recording.filePath) {
-        AudioCodec.fromFilePath(recording.filePath)
+    val formatLabel = remember(recording.filePath) {
+        AudioCodec.shortFormatLabelForPath(recording.filePath)
     }
-    val summaryLine = remember(recording, recordingCodec, context) {
+    val summaryLine = remember(recording, formatLabel, context) {
         val pattern = if (DateFormat.is24HourFormat(context)) {
             "MMM d, yyyy · HH:mm"
         } else {
             "MMM d, yyyy · h:mm a"
         }
         val dateText = SimpleDateFormat(pattern, Locale.getDefault()).format(Date(recording.createdAtEpochMs))
-        val channelPart = if (recording.channelCount >= 2) " ${recordingCodec.shortLabel} Stereo" else " ${recordingCodec.shortLabel}"
+        val channelPart = if (recording.channelCount >= 2) " $formatLabel Stereo" else " $formatLabel"
         "$dateText · ${formatDuration(recording.durationMs)} · ${formatFileSize(recording.fileSizeBytes)} ·$channelPart"
     }
 

@@ -1,6 +1,9 @@
 package com.voicepad.app.di
 
 import android.content.Context
+import com.voicepad.app.audio.AudioEncoderCapabilities
+import com.voicepad.app.audio.AudioEncoderCapabilitiesDetector
+import com.voicepad.app.audio.AudioImportCoordinator
 import com.voicepad.app.audio.MicrophoneCapabilities
 import com.voicepad.app.audio.MicrophoneCapabilityDetector
 import com.voicepad.app.audio.PlaybackController
@@ -27,6 +30,7 @@ class AppContainer(context: Context) {
     private val appContext: Context = context.applicationContext
 
     val deviceCapabilities: DeviceCapabilities = DeviceTierDetector.detect(appContext)
+    val audioEncoderCapabilities: AudioEncoderCapabilities = AudioEncoderCapabilitiesDetector.detect()
     private val _microphoneCapabilities = MutableStateFlow(MicrophoneCapabilityDetector.detect(appContext))
     val microphoneCapabilities: StateFlow<MicrophoneCapabilities> = _microphoneCapabilities.asStateFlow()
 
@@ -44,6 +48,10 @@ class AppContainer(context: Context) {
     val recordingSaveCoordinator: RecordingSaveCoordinator = RecordingSaveCoordinator(
         appContext = appContext,
         recorderController = recorderController,
+        recordingRepository = recordingRepository,
+    )
+    val audioImportCoordinator: AudioImportCoordinator = AudioImportCoordinator(
+        appContext = appContext,
         recordingRepository = recordingRepository,
     )
     val playbackController: PlaybackController = PlaybackController(appContext)

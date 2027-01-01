@@ -39,6 +39,15 @@ interface RecordingDao {
     suspend fun clearGroupReferences(groupId: String)
 
     @Query(
+        "UPDATE recordings SET durationMs = :durationMs, waveformPeaksJson = :waveformPeaksJson WHERE id = :id",
+    )
+    suspend fun updateAudioMetadata(
+        id: String,
+        durationMs: Long,
+        waveformPeaksJson: String,
+    )
+
+    @Query(
         "UPDATE recordings " +
             "SET status = :status, progressChunk = :progressChunk, totalChunks = :totalChunks, errorMessage = :errorMessage " +
             "WHERE id = :id",

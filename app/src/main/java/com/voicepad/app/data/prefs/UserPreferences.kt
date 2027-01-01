@@ -1,6 +1,7 @@
 package com.voicepad.app.data.prefs
 
 import com.voicepad.app.audio.AudioCodec
+import com.voicepad.app.audio.AudioEncodingOptions
 import com.voicepad.app.audio.AudioInputPreset
 import com.voicepad.app.audio.MicrophoneCapabilities
 import com.voicepad.app.model.DeviceCapabilities
@@ -16,6 +17,7 @@ data class UserPreferences(
     val useAmoledDark: Boolean = false,
     val audioCodec: AudioCodec = AudioCodec.OPUS,
     val audioBitrateKbps: Int = AudioCodec.OPUS.defaultBitrateKbps,
+    val audioEncodingOptions: AudioEncodingOptions = AudioEncodingOptions(),
     val whisperModelVariantOverride: WhisperModelVariant? = null,
     val stereoRecordingOverride: Boolean? = null,
     val audioInputPreset: AudioInputPreset = AudioInputPreset.STANDARD,

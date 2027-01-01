@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.voicepad.app.audio.AudioCodec
+import com.voicepad.app.audio.AudioEncodingOptions
 import com.voicepad.app.audio.AudioInputPreset
 import com.voicepad.app.audio.MicrophoneCapabilities
 import com.voicepad.app.audio.RecorderController
@@ -52,6 +53,8 @@ class RecorderViewModel(
     private val _inputPreset = MutableStateFlow(AudioInputPreset.STANDARD)
     val inputPreset: StateFlow<AudioInputPreset> = _inputPreset.asStateFlow()
 
+    private val _encodingOptions = MutableStateFlow(AudioEncodingOptions())
+
     @Volatile
     private var hasUserOverriddenSelection = false
 
@@ -67,6 +70,7 @@ class RecorderViewModel(
                 _bitrateKbps.value = prefs.audioBitrateKbps
                 _channelCount.value = prefs.resolvedChannelCount(micCaps)
                 _inputPreset.value = prefs.audioInputPreset
+                _encodingOptions.value = prefs.audioEncodingOptions
                 if (
                     !hasUserOverriddenSelection &&
                     recorderController.state.value.phase == RecorderPhase.IDLE
@@ -99,6 +103,7 @@ class RecorderViewModel(
                 inputPreset = _inputPreset.value,
                 languageCode = _selectedLanguage.value,
                 task = _selectedTask.value,
+                encodingOptions = _encodingOptions.value,
             )
             RecorderPhase.RECORDING -> recorderController.pauseRecording()
             RecorderPhase.PAUSED -> recorderController.resumeRecording()

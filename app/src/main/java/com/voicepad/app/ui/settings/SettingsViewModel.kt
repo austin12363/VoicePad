@@ -5,8 +5,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.voicepad.app.BuildConfig
+import com.voicepad.app.audio.AudioBitrateMode
 import com.voicepad.app.audio.AudioCodec
+import com.voicepad.app.audio.AudioEncoderCapabilities
+import com.voicepad.app.audio.AudioEncodingEffort
 import com.voicepad.app.audio.AudioInputPreset
+import com.voicepad.app.audio.AudioSampleRateMode
 import com.voicepad.app.audio.MicrophoneCapabilities
 import com.voicepad.app.data.db.RecordingGroupEntity
 import com.voicepad.app.data.prefs.ThemeMode
@@ -40,6 +44,7 @@ data class SettingsUiState(
     val preferences: UserPreferences = UserPreferences(),
     val deviceCapabilities: DeviceCapabilities? = null,
     val microphoneCapabilities: MicrophoneCapabilities = MicrophoneCapabilities(),
+    val audioEncoderCapabilities: AudioEncoderCapabilities = AudioEncoderCapabilities(),
     val groups: List<RecordingGroupEntity> = emptyList(),
     val activeWhisperVariant: WhisperModelVariant = WhisperModelVariant.SMALL,
     val downloadedVariants: Set<WhisperModelVariant> = emptySet(),
@@ -92,6 +97,7 @@ class SettingsViewModel(
     private val appUpdateManager: AppUpdateManager,
     private val speakerDiarizerEngine: SpeakerDiarizerEngine,
     private val aiTitleEngine: AiTitleEngine,
+    private val audioEncoderCapabilities: AudioEncoderCapabilities = AudioEncoderCapabilities(),
 ) : ViewModel() {
 
     private val capabilities: DeviceCapabilities = modelManager.deviceCapabilities
@@ -154,6 +160,7 @@ class SettingsViewModel(
             preferences = prefs,
             deviceCapabilities = capabilities,
             microphoneCapabilities = extras.microphoneCapabilities,
+            audioEncoderCapabilities = audioEncoderCapabilities,
             groups = extras.groups,
             activeWhisperVariant = resolvedVariant,
             downloadedVariants = modelSection.snapshot.downloadedVariants,
@@ -174,6 +181,7 @@ class SettingsViewModel(
         initialValue = SettingsUiState(
             deviceCapabilities = capabilities,
             microphoneCapabilities = microphoneCapabilities.value,
+            audioEncoderCapabilities = audioEncoderCapabilities,
             activeWhisperVariant = modelManager.activeVariant,
             downloadedVariants = storageSnapshot.value.downloadedVariants,
             storageBytes = storageSnapshot.value.activeStorageBytes,
@@ -244,6 +252,30 @@ class SettingsViewModel(
     fun setAudioBitrateKbps(bitrateKbps: Int) {
         viewModelScope.launch {
             userPreferencesRepository.setAudioBitrateKbps(bitrateKbps)
+        }
+    }
+
+    fun setAudioBitrateMode(mode: AudioBitrateMode) {
+        viewModelScope.launch {
+            userPreferencesRepository.setAudioBitrateMode(mode)
+        }
+    }
+
+    fun setAudioEncodingEffort(effort: AudioEncodingEffort) {
+        viewModelScope.launch {
+            userPreferencesRepository.setAudioEncodingEffort(effort)
+        }
+    }
+
+    fun setAudioSampleRateMode(mode: AudioSampleRateMode) {
+        viewModelScope.launch {
+            userPreferencesRepository.setAudioSampleRateMode(mode)
+        }
+    }
+
+    fun resetAudioEncodingOptions() {
+        viewModelScope.launch {
+            userPreferencesRepository.resetAudioEncodingOptions()
         }
     }
 
@@ -545,6 +577,7 @@ class SettingsViewModel(
             appUpdateManager: AppUpdateManager,
             speakerDiarizerEngine: SpeakerDiarizerEngine,
             aiTitleEngine: AiTitleEngine,
+            audioEncoderCapabilities: AudioEncoderCapabilities = AudioEncoderCapabilities(),
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -561,6 +594,7 @@ class SettingsViewModel(
                     appUpdateManager = appUpdateManager,
                     speakerDiarizerEngine = speakerDiarizerEngine,
                     aiTitleEngine = aiTitleEngine,
+                    audioEncoderCapabilities = audioEncoderCapabilities,
                 ) as T
             }
         }

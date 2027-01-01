@@ -2,7 +2,9 @@ package com.voicepad.app
 
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -20,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.voicepad.app.audio.AudioImportCoordinator
 import com.voicepad.app.data.prefs.ThemeMode
 import com.voicepad.app.ui.navigation.Routes
 import com.voicepad.app.ui.navigation.VoicePadNavHost
@@ -34,6 +37,7 @@ class MainActivity : ComponentActivity() {
 
     private val pendingNotificationDestination =
         MutableStateFlow<VoicePadNotifications.NotificationDestination?>(null)
+    private val pendingSharedAudioUris = MutableStateFlow<List<Uri>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
@@ -41,6 +45,10 @@ class MainActivity : ComponentActivity() {
 
         if (savedInstanceState == null) {
             pendingNotificationDestination.value = VoicePadNotifications.parseDestination(intent)
+            val sharedUris = AudioImportCoordinator.extractSharedAudioUris(intent)
+            if (sharedUris.isNotEmpty()) {
+                pendingSharedAudioUris.value = sharedUris
+            }
         }
 
         splashScreen.setKeepOnScreenCondition { !isInitialPrefsReady }
@@ -67,6 +75,7 @@ class MainActivity : ComponentActivity() {
             val prefs by appContainer.userPreferencesRepository.preferencesFlow
                 .collectAsStateWithLifecycle(initialValue = null)
             val pendingDestination by pendingNotificationDestination.collectAsStateWithLifecycle()
+            val sharedUris by pendingSharedAudioUris.collectAsStateWithLifecycle()
 
             val loadedPrefs = prefs
             if (loadedPrefs != null && !isInitialPrefsReady) {
@@ -133,6 +142,26 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    LaunchedEffect(sharedUris, startDestination) {
+                        if (sharedUris.isEmpty()) return@LaunchedEffect
+                        pendingSharedAudioUris.value = emptyList()
+                        if (startDestination == Routes.ONBOARDING) {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "Finish VoicePad setup to import and transcribe audio.",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                        } else {
+                            appContainer.audioImportCoordinator.importAudioUris(
+                                uris = sharedUris,
+                                targetGroupId = null,
+                                languageCode = loadedPrefs.defaultLanguage,
+                                task = loadedPrefs.defaultTask,
+                                openDetailOnSingleSuccess = true,
+                            )
+                        }
+                    }
+
                     VoicePadNavHost(
                         appContainer = appContainer,
                         startDestination = startDestination,
@@ -151,6 +180,10 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         VoicePadNotifications.parseDestination(intent)?.let { destination ->
             pendingNotificationDestination.value = destination
+        }
+        val sharedUris = AudioImportCoordinator.extractSharedAudioUris(intent)
+        if (sharedUris.isNotEmpty()) {
+            pendingSharedAudioUris.value = sharedUris
         }
     }
 }

@@ -57,6 +57,7 @@ class RecorderController(context: Context) {
         targetGroupId: String? = null,
         languageCode: String = "",
         task: String = "transcribe",
+        encodingOptions: AudioEncodingOptions = AudioEncodingOptions(),
     ) {
         val clampedBitrate = codec.clampBitrateKbps(bitrateKbps)
         val safeChannels = channelCount.coerceIn(1, 2)
@@ -100,6 +101,9 @@ class RecorderController(context: Context) {
             }
             putExtra(AudioRecorderService.EXTRA_LANGUAGE_CODE, normalizedLang)
             putExtra(AudioRecorderService.EXTRA_TASK, normalizedTask)
+            putExtra(AudioRecorderService.EXTRA_BITRATE_MODE, encodingOptions.bitrateMode.name)
+            putExtra(AudioRecorderService.EXTRA_ENCODING_EFFORT, encodingOptions.effort.name)
+            putExtra(AudioRecorderService.EXTRA_SAMPLE_RATE_MODE, encodingOptions.sampleRateMode.name)
         }
         runCatching {
             ContextCompat.startForegroundService(appContext, intent)

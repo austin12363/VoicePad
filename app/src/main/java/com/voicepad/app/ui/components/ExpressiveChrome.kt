@@ -61,6 +61,14 @@ class VoicePadHaptics(
 ) {
     fun tap() = perform(HapticFeedbackConstants.CLOCK_TICK)
 
+    fun segmentTick() = perform(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+        } else {
+            HapticFeedbackConstants.CLOCK_TICK
+        },
+    )
+
     fun toggle() = perform(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             HapticFeedbackConstants.CONFIRM

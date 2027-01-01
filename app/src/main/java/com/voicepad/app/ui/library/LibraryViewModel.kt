@@ -1,11 +1,15 @@
 package com.voicepad.app.ui.library
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.voicepad.app.audio.AudioCodec
+import com.voicepad.app.audio.AudioEncodingOptions
+import com.voicepad.app.audio.AudioImportCoordinator
+import com.voicepad.app.audio.AudioImportUiState
 import com.voicepad.app.audio.AudioInputPreset
 import com.voicepad.app.audio.MicrophoneCapabilities
 import com.voicepad.app.audio.RecorderController
@@ -55,6 +59,7 @@ class LibraryViewModel(
     private val recordingRepository: RecordingRepository,
     private val recorderController: RecorderController? = null,
     private val recordingSaveCoordinator: RecordingSaveCoordinator? = null,
+    private val audioImportCoordinator: AudioImportCoordinator? = null,
     private val userPreferencesRepository: UserPreferencesRepository? = null,
     private val microphoneCapabilities: StateFlow<MicrophoneCapabilities> =
         MutableStateFlow(MicrophoneCapabilities()),
@@ -149,6 +154,10 @@ class LibraryViewModel(
     val isSavingRecording: StateFlow<Boolean> =
         recordingSaveCoordinator?.isSaving ?: fallbackSaving.asStateFlow()
 
+    private val fallbackImportState = MutableStateFlow(AudioImportUiState())
+    val importState: StateFlow<AudioImportUiState> =
+        audioImportCoordinator?.state ?: fallbackImportState.asStateFlow()
+
     private val _selectedLanguage = MutableStateFlow(recorderController?.activeLanguageCode?.value.orEmpty())
     val selectedLanguage: StateFlow<String> = _selectedLanguage.asStateFlow()
 
@@ -165,6 +174,7 @@ class LibraryViewModel(
 
     private val _channelCount = MutableStateFlow(1)
     private val _inputPreset = MutableStateFlow(AudioInputPreset.STANDARD)
+    private val _encodingOptions = MutableStateFlow(AudioEncodingOptions())
 
     @Volatile
     private var hasUserOverriddenLanguage = false
@@ -179,6 +189,7 @@ class LibraryViewModel(
                     _bitrateKbps.value = prefs.audioBitrateKbps
                     _channelCount.value = prefs.resolvedChannelCount(micCaps)
                     _inputPreset.value = prefs.audioInputPreset
+                    _encodingOptions.value = prefs.audioEncodingOptions
                     val currentPhase = recorderController?.state?.value?.phase ?: RecorderPhase.IDLE
                     if (!hasUserOverriddenLanguage && currentPhase == RecorderPhase.IDLE) {
                         val normalizedTask = normalizeTask(prefs.defaultTask)
@@ -315,6 +326,7 @@ class LibraryViewModel(
             targetGroupId = activeGroupId,
             languageCode = _selectedLanguage.value,
             task = _selectedTask.value,
+            encodingOptions = _encodingOptions.value,
         )
     }
 
@@ -350,6 +362,23 @@ class LibraryViewModel(
 
     fun clearRecorderError() {
         recorderController?.clearError()
+    }
+
+    fun importAudioUris(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        clearSelection()
+        val activeGroupId = (_selectedGroupFilter.value as? GroupFilter.ByGroup)?.groupId
+        audioImportCoordinator?.importAudioUris(
+            uris = uris,
+            targetGroupId = activeGroupId,
+            languageCode = _selectedLanguage.value,
+            task = _selectedTask.value,
+            openDetailOnSingleSuccess = true,
+        )
+    }
+
+    fun clearImportMessages() {
+        audioImportCoordinator?.clearMessages()
     }
 
     private fun normalizeTask(task: String): String =
@@ -397,6 +426,7 @@ class LibraryViewModel(
             recordingRepository: RecordingRepository,
             recorderController: RecorderController,
             recordingSaveCoordinator: RecordingSaveCoordinator,
+            audioImportCoordinator: AudioImportCoordinator,
             userPreferencesRepository: UserPreferencesRepository,
             microphoneCapabilities: StateFlow<MicrophoneCapabilities>,
         ): ViewModelProvider.Factory = viewModelFactory {
@@ -405,6 +435,7 @@ class LibraryViewModel(
                     recordingRepository = recordingRepository,
                     recorderController = recorderController,
                     recordingSaveCoordinator = recordingSaveCoordinator,
+                    audioImportCoordinator = audioImportCoordinator,
                     userPreferencesRepository = userPreferencesRepository,
                     microphoneCapabilities = microphoneCapabilities,
                 )

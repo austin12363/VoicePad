@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.voicepad.app.ui.theme.LocalReducedMotion
+import com.voicepad.app.util.computeTranscriptionPercent
 
 /**
  * Borderless Material 3 Expressive progress card shown below already-revealed
@@ -77,21 +78,18 @@ fun BreathingTranscriptionCard(
         MaterialTheme.colorScheme.primaryContainer
     }
     val shimmerColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.08f + 0.07f * breath)
+    val percent = if (isQueued) null else computeTranscriptionPercent(progressChunk, totalChunks)
 
     val statusTitle = when {
         isQueued -> "Queued for offline transcription…"
-        totalChunks > 0 -> {
-            val part = progressChunk.coerceIn(1, totalChunks)
-            if (hasRevealedChunks) "Listening to part $part of $totalChunks…"
-            else "Transcribing part $part of $totalChunks…"
-        }
+        percent != null -> "Transcribing… $percent%"
         else -> "Preparing audio on device…"
     }
 
     val statusCaption = when {
-        isQueued -> "Audio stays on this device and streams chunk by chunk once decoding starts."
-        hasRevealedChunks -> "Completed sections appear above as Whisper finishes each part."
-        else -> "Processing locally with Whisper. Each part appears here as soon as it's decoded."
+        isQueued -> "Audio stays on this device and starts transcribing automatically."
+        hasRevealedChunks -> "Completed sections appear above as transcription progresses."
+        else -> "Processing locally with Whisper. Text appears here as it's decoded."
     }
 
     Surface(
@@ -149,12 +147,12 @@ fun BreathingTranscriptionCard(
                 }
             }
 
-            if (!isQueued && totalChunks > 0 && progressChunk > 1) {
-                val fraction = ((progressChunk - 1).toFloat() / totalChunks.toFloat()).coerceIn(0f, 1f)
+            if (!isQueued && percent != null && percent > 0) {
+                val fraction = (percent / 100f).coerceIn(0f, 1f)
                 val animatedProgress by animateFloatAsState(
                     targetValue = fraction,
                     animationSpec = spring(dampingRatio = 0.88f, stiffness = 180f),
-                    label = "breathing_chunk_progress",
+                    label = "breathing_percent_progress",
                 )
                 LinearWavyProgressIndicator(
                     progress = { animatedProgress },
