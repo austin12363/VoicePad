@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
@@ -39,6 +40,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.voicepad.app.ui.theme.LocalReducedMotion
@@ -62,6 +66,8 @@ fun FloatingPlaybackBar(
     onCycleSpeed: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    skipSilenceEnabled: Boolean = false,
+    onToggleSkipSilence: (() -> Unit)? = null,
 ) {
     val safeDurationMs = durationMs.coerceAtLeast(0L)
     val clampedPositionMs = positionMs.coerceIn(0L, safeDurationMs)
@@ -194,7 +200,55 @@ fun FloatingPlaybackBar(
                 }
             }
 
-            Spacer(modifier = Modifier.width(10.dp))
+            if (onToggleSkipSilence != null) {
+                Spacer(modifier = Modifier.width(8.dp))
+                val skipFill by animateColorAsState(
+                    targetValue = if (skipSilenceEnabled && enabled) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    },
+                    animationSpec = if (reducedMotion) snap() else tween(durationMillis = 160),
+                    label = "skip_silence_fill",
+                )
+                val skipTint by animateColorAsState(
+                    targetValue = when {
+                        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                        skipSilenceEnabled -> MaterialTheme.colorScheme.onSecondaryContainer
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    animationSpec = if (reducedMotion) snap() else tween(durationMillis = 160),
+                    label = "skip_silence_tint",
+                )
+                Surface(
+                    onClick = {
+                        haptics.tap()
+                        onToggleSkipSilence()
+                    },
+                    enabled = enabled,
+                    shape = CircleShape,
+                    color = skipFill,
+                    shadowElevation = 0.dp,
+                    tonalElevation = 0.dp,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .semantics {
+                            contentDescription = "Skip silence"
+                            stateDescription = if (skipSilenceEnabled) "On" else "Off"
+                        },
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.FastForward,
+                            contentDescription = null,
+                            tint = skipTint,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
 
             Surface(
                 onClick = {

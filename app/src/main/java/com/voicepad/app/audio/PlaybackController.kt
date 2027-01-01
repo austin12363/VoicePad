@@ -8,6 +8,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +30,7 @@ data class PlaybackUiState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
+    val skipSilenceEnabled: Boolean = false,
     val errorMessage: String? = null,
 )
 
@@ -36,6 +38,7 @@ data class PlaybackUiState(
  * Media3 ExoPlayer wrapper providing lazy initialization, variable playback
  * speed (`0.75x..2.0x`), and a ~30 Hz position ticker for smooth scrubber UI.
  */
+@androidx.annotation.OptIn(UnstableApi::class)
 class PlaybackController(context: Context) {
 
     private val appContext: Context = context.applicationContext
@@ -190,6 +193,17 @@ class PlaybackController(context: Context) {
         }
     }
 
+    fun setSkipSilenceEnabled(enabled: Boolean) {
+        scope.launch {
+            player?.skipSilenceEnabled = enabled
+            _state.update { it.copy(skipSilenceEnabled = enabled) }
+        }
+    }
+
+    fun toggleSkipSilence() {
+        setSkipSilenceEnabled(!_state.value.skipSilenceEnabled)
+    }
+
     fun stopAndUnload() {
         scope.launch {
             stopPositionTicker()
@@ -197,7 +211,10 @@ class PlaybackController(context: Context) {
             player?.clearMediaItems()
             fallbackDurationMs = 0L
             _state.update { current ->
-                PlaybackUiState(playbackSpeed = current.playbackSpeed)
+                PlaybackUiState(
+                    playbackSpeed = current.playbackSpeed,
+                    skipSilenceEnabled = current.skipSilenceEnabled,
+                )
             }
         }
     }
@@ -227,6 +244,7 @@ class PlaybackController(context: Context) {
                 .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
                 .build()
                 .also { created ->
+                    created.skipSilenceEnabled = _state.value.skipSilenceEnabled
                     created.addListener(playerListener)
                     player = created
                 }

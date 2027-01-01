@@ -164,5 +164,29 @@ class ModelConfigTest {
         assertEquals(WhisperModelVariant.SMALL, WhisperModelVariant.fromName("small"))
         assertEquals(WhisperModelVariant.LARGE_V3_TURBO, WhisperModelVariant.fromName("large-v3-turbo"))
         assertEquals(WhisperModelVariant.LARGE_V3_TURBO, WhisperModelVariant.fromName("LARGE_V3_TURBO"))
+        assertEquals(WhisperModelVariant.LARGE_V3, WhisperModelVariant.fromName("large-v3"))
+        assertEquals(WhisperModelVariant.LARGE_V3, WhisperModelVariant.fromName("LARGE_V3"))
+
+        val largeV3 = WhisperModelVariant.LARGE_V3
+        assertEquals(
+            listOf(
+                "large-v3-encoder.int8.onnx",
+                "large-v3-decoder.int8.onnx",
+                "large-v3-tokens.txt",
+            ),
+            largeV3.requiredFiles.map { it.fileName },
+        )
+        assertEquals(128, largeV3.featureDim)
+        assertEquals(2_650_000_000L, largeV3.estimatedRamBytes)
+        assertEquals(DeviceTier.ULTRA_FLAGSHIP, largeV3.recommendedMinTier)
+        assertEquals(1_775_753_918L, largeV3.totalBytes)
+        largeV3.requiredFiles.forEach { spec ->
+            assertEquals(64, spec.expectedSha256.length)
+            assertTrue(spec.expectedSha256.all { it in '0'..'9' || it in 'a'..'f' })
+        }
+        assertEquals(
+            "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-large-v3/resolve/main/large-v3-encoder.int8.onnx",
+            ModelConfig.fallbackUrl(largeV3, "large-v3-encoder.int8.onnx"),
+        )
     }
 }

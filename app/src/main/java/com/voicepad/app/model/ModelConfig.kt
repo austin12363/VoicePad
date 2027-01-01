@@ -102,6 +102,32 @@ enum class WhisperModelVariant(
             expectedBytes = 816_730L,
             expectedSha256 = "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126",
         ),
+    ),
+    LARGE_V3(
+        id = "large-v3",
+        displayName = "Whisper Large-v3 (int8)",
+        shortLabel = "Large-v3",
+        tagline = "Full 1.55B encoder-decoder · Maximum multilingual accuracy (12+ GB RAM)",
+        dirName = "whisper-large-v3",
+        huggingFaceRepo = "csukuangfj/sherpa-onnx-whisper-large-v3",
+        featureDim = 128,
+        estimatedRamBytes = 2_650_000_000L,
+        recommendedMinTier = DeviceTier.ULTRA_FLAGSHIP,
+        encoderSpec = ModelFileSpec(
+            fileName = "large-v3-encoder.int8.onnx",
+            expectedBytes = 766_671_985L,
+            expectedSha256 = "d531cf17248acc43e8c09b472a0877055e770877857a5332fc1304b36534ec85",
+        ),
+        decoderSpec = ModelFileSpec(
+            fileName = "large-v3-decoder.int8.onnx",
+            expectedBytes = 1_008_265_203L,
+            expectedSha256 = "ebc6bfd88e162a46cb3edee8a7e727e1dcbc65cabecb19e2573695e4d495e1af",
+        ),
+        tokensSpec = ModelFileSpec(
+            fileName = "large-v3-tokens.txt",
+            expectedBytes = 816_730L,
+            expectedSha256 = "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126",
+        ),
     );
 
     val requiredFiles: List<ModelFileSpec>

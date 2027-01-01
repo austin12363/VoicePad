@@ -105,6 +105,12 @@ object ExportUtils {
     fun defaultExportTxtFileName(title: String): String =
         "VoicePad_${sanitizeFileName(title)}.txt"
 
+    fun defaultExportSrtFileName(title: String): String =
+        "VoicePad_${sanitizeFileName(title)}.srt"
+
+    fun defaultExportMarkdownFileName(title: String): String =
+        "VoicePad_${sanitizeFileName(title)}.md"
+
     fun formatExportTxt(
         recording: RecordingEntity,
         segments: List<TranscriptSegment>,
@@ -131,6 +137,10 @@ object ExportUtils {
                         append('[')
                         append(formatDuration(segment.startMs))
                         append("] ")
+                        if (!segment.speakerLabel.isNullOrBlank()) {
+                            append(segment.speakerLabel.trim())
+                            append(": ")
+                        }
                         append(segment.text)
                     }
                 }
@@ -156,6 +166,116 @@ object ExportUtils {
             append(body)
             appendLine()
         }
+    }
+
+    fun formatExportSrt(
+        recording: RecordingEntity,
+        segments: List<TranscriptSegment>,
+    ): String {
+        val nonBlankSegments = segments
+            .map { it.copy(text = it.text.trim()) }
+            .filter { it.text.isNotEmpty() }
+
+        val cues = if (nonBlankSegments.isNotEmpty()) {
+            nonBlankSegments
+        } else if (recording.fullTranscript.isNotBlank()) {
+            listOf(
+                TranscriptSegment(
+                    startMs = 0L,
+                    endMs = recording.durationMs.coerceAtLeast(1_000L),
+                    text = recording.fullTranscript.trim(),
+                ),
+            )
+        } else {
+            emptyList()
+        }
+
+        if (cues.isEmpty()) return ""
+
+        return buildString {
+            cues.forEachIndexed { index, segment ->
+                val startMs = segment.startMs.coerceAtLeast(0L)
+                val endMs = maxOf(startMs + 250L, segment.endMs)
+                appendLine(index + 1)
+                append(formatSrtTimestamp(startMs))
+                append(" --> ")
+                appendLine(formatSrtTimestamp(endMs))
+                val speakerPrefix = segment.speakerLabel?.trim()?.takeIf { it.isNotEmpty() }
+                if (speakerPrefix != null) {
+                    append('[')
+                    append(speakerPrefix)
+                    append("] ")
+                }
+                appendLine(segment.text)
+                appendLine()
+            }
+        }
+    }
+
+    fun formatExportMarkdown(
+        recording: RecordingEntity,
+        segments: List<TranscriptSegment>,
+    ): String {
+        val dateFormat = SimpleDateFormat("MMM d, yyyy 'at' h:mm a", Locale.getDefault())
+        val formattedDate = dateFormat.format(Date(recording.createdAtEpochMs))
+        val languageName = WhisperLanguages.displayNameFor(recording.languageCode)
+        val taskLabel = if (recording.task.equals("translate", ignoreCase = true)) {
+            "Translate to English"
+        } else {
+            "Transcribe"
+        }
+        val duration = formatDuration(recording.durationMs)
+        val nonBlankSegments = segments
+            .map { it.copy(text = it.text.trim()) }
+            .filter { it.text.isNotEmpty() }
+
+        return buildString {
+            append("# ")
+            appendLine(recording.title.ifBlank { "Untitled recording" })
+            appendLine()
+            appendLine("- **Recorded:** $formattedDate")
+            appendLine("- **Duration:** $duration")
+            appendLine("- **Language:** $languageName ($taskLabel)")
+            if (recording.isTranscriptEdited) {
+                appendLine("- **Transcript:** Edited")
+            }
+            appendLine()
+            appendLine("---")
+            appendLine()
+            when {
+                nonBlankSegments.isNotEmpty() -> {
+                    nonBlankSegments.forEachIndexed { index, segment ->
+                        if (index > 0) appendLine()
+                        val speaker = segment.speakerLabel?.trim()?.takeIf { it.isNotEmpty() }
+                        append("**`")
+                        append(formatDuration(segment.startMs))
+                        append("`**")
+                        if (speaker != null) {
+                            append(" **")
+                            append(speaker)
+                            append(":**")
+                        }
+                        append(' ')
+                        appendLine(segment.text)
+                    }
+                }
+                recording.fullTranscript.isNotBlank() -> {
+                    appendLine(recording.fullTranscript.trim())
+                }
+                else -> {
+                    appendLine("*(No transcript available)*")
+                }
+            }
+        }
+    }
+
+    internal fun formatSrtTimestamp(ms: Long): String {
+        val safeMs = ms.coerceAtLeast(0L)
+        val hours = safeMs / 3_600_000L
+        val minutes = (safeMs % 3_600_000L) / 60_000L
+        val seconds = (safeMs % 60_000L) / 1_000L
+        val millis = safeMs % 1_000L
+        return String.format(Locale.US, "%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
     }
 
     fun writeTxtToUri(

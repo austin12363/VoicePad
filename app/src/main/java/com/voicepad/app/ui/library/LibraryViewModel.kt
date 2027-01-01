@@ -1,5 +1,6 @@
 package com.voicepad.app.ui.library
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -23,6 +24,7 @@ import com.voicepad.app.data.db.RecordingGroupEntity
 import com.voicepad.app.data.prefs.UserPreferencesRepository
 import com.voicepad.app.data.repository.RecordingRepository
 import com.voicepad.app.model.WhisperLanguages
+import com.voicepad.app.speech.TranscriptionWorker
 import java.util.Calendar
 import java.util.Locale
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -309,6 +311,27 @@ class LibraryViewModel(
         viewModelScope.launch {
             ids.forEach { id ->
                 recordingRepository.deleteRecording(id)
+            }
+        }
+    }
+
+    fun retranscribeRecordings(context: Context, items: List<RecordingEntity>) {
+        if (items.isEmpty()) return
+        val appContext = context.applicationContext
+        _selectedIds.value = emptySet()
+        viewModelScope.launch {
+            items.forEach { recording ->
+                recordingRepository.markQueued(
+                    id = recording.id,
+                    languageCode = recording.languageCode,
+                    task = recording.task,
+                )
+                TranscriptionWorker.enqueue(
+                    context = appContext,
+                    recordingId = recording.id,
+                    language = recording.languageCode,
+                    task = recording.task,
+                )
             }
         }
     }

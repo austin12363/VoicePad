@@ -58,6 +58,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.SelectAll
@@ -720,6 +721,20 @@ fun LibraryScreen(
                             haptics.tap()
                             pendingGroupAssignIds = selectedIds.toSet()
                         },
+                        onRetranscribe = {
+                            haptics.tap()
+                            val count = selectedItems.size
+                            viewModel.retranscribeRecordings(context, selectedItems)
+                            Toast.makeText(
+                                context,
+                                if (count == 1) {
+                                    "Queued recording for offline re-transcription"
+                                } else {
+                                    "Queued $count recordings for offline re-transcription"
+                                },
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        },
                         onShare = {
                             haptics.tap()
                             shareSelection(selectedItems)
@@ -1344,6 +1359,7 @@ private fun SelectionFloatingToolbar(
     selectedCount: Int,
     onRename: () -> Unit,
     onGroup: () -> Unit,
+    onRetranscribe: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1366,6 +1382,12 @@ private fun SelectionFloatingToolbar(
                 modifier = Modifier.size(48.dp),
             ) {
                 Icon(Icons.Rounded.FolderOpen, contentDescription = "Move to group")
+            }
+            IconButton(
+                onClick = onRetranscribe,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = "Re-transcribe")
             }
             IconButton(
                 onClick = onShare,

@@ -208,6 +208,10 @@ class DetailViewModel(
         playbackController.setSpeed(next)
     }
 
+    fun toggleSkipSilence() {
+        playbackController.toggleSkipSilence()
+    }
+
     fun startEditingTranscript() {
         val current = _uiState.value
         val recording = current.recording ?: return

@@ -45,22 +45,29 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
@@ -72,6 +79,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -161,6 +169,10 @@ fun DetailScreen(
     var showLanguageSheet by remember { mutableStateOf(false) }
     var showGroupSheet by remember { mutableStateOf(false) }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
+    var showExportSheet by remember { mutableStateOf(false) }
+    var showTranscriptSearch by remember { mutableStateOf(false) }
+    var transcriptSearchQuery by remember { mutableStateOf("") }
+    var activeSearchMatchOrdinal by remember { mutableIntStateOf(0) }
     var pendingRenameSpeaker by remember { mutableStateOf<String?>(null) }
     var pendingRetranscribe by remember { mutableStateOf<Pair<String, String>?>(null) }
     val editBackState = rememberPredictiveBackState()
@@ -206,6 +218,48 @@ fun DetailScreen(
                 .onSuccess { viewModel.postMessage("Exported transcript as .txt") }
                 .onFailure { error ->
                     viewModel.postMessage(error.localizedMessage ?: "Failed to export transcript")
+                }
+        }
+    }
+
+    val exportSrtLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/x-subrip"),
+    ) { uri ->
+        val targetUri = uri ?: return@rememberLauncherForActivityResult
+        val recording = latestRecording ?: return@rememberLauncherForActivityResult
+        val segmentsSnapshot = latestSegments
+        coroutineScope.launch {
+            val formatted = withContext(Dispatchers.Default) {
+                ExportUtils.formatExportSrt(recording, segmentsSnapshot)
+            }
+            val result = withContext(Dispatchers.IO) {
+                ExportUtils.writeTxtToUri(context, targetUri, formatted)
+            }
+            result
+                .onSuccess { viewModel.postMessage("Exported subtitles as .srt") }
+                .onFailure { error ->
+                    viewModel.postMessage(error.localizedMessage ?: "Failed to export .srt")
+                }
+        }
+    }
+
+    val exportMarkdownLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/markdown"),
+    ) { uri ->
+        val targetUri = uri ?: return@rememberLauncherForActivityResult
+        val recording = latestRecording ?: return@rememberLauncherForActivityResult
+        val segmentsSnapshot = latestSegments
+        coroutineScope.launch {
+            val formatted = withContext(Dispatchers.Default) {
+                ExportUtils.formatExportMarkdown(recording, segmentsSnapshot)
+            }
+            val result = withContext(Dispatchers.IO) {
+                ExportUtils.writeTxtToUri(context, targetUri, formatted)
+            }
+            result
+                .onSuccess { viewModel.postMessage("Exported notes as .md") }
+                .onFailure { error ->
+                    viewModel.postMessage(error.localizedMessage ?: "Failed to export .md")
                 }
         }
     }
@@ -426,12 +480,39 @@ fun DetailScreen(
                             Spacer(modifier = Modifier.height(16.dp))
 
                             val recordingExt = AudioCodec.fileExtensionForPath(recording.filePath)
+                            val matchingSegmentIndices = remember(uiState.segments, transcriptSearchQuery) {
+                                val q = transcriptSearchQuery.trim()
+                                if (q.isEmpty()) {
+                                    emptyList()
+                                } else {
+                                    uiState.segments.mapIndexedNotNull { idx, seg ->
+                                        if (seg.text.contains(q, ignoreCase = true)) idx else null
+                                    }
+                                }
+                            }
+                            val clampedMatchOrdinal = if (matchingSegmentIndices.isEmpty()) {
+                                0
+                            } else {
+                                activeSearchMatchOrdinal.coerceIn(0, matchingSegmentIndices.lastIndex)
+                            }
+                            val focusedMatchSegmentIndex = matchingSegmentIndices.getOrNull(clampedMatchOrdinal) ?: -1
+
                             ActionChipRow(
                                 shareLabel = "Share .$recordingExt",
                                 canCopy = hasTranscriptText,
                                 canExport = hasTranscriptText,
                                 canEdit = canEditTranscript,
                                 isEditing = uiState.isEditingTranscript,
+                                canSearch = hasTranscriptText && !uiState.isEditingTranscript,
+                                isSearchOpen = showTranscriptSearch,
+                                onToggleSearch = {
+                                    haptics.tap()
+                                    showTranscriptSearch = !showTranscriptSearch
+                                    if (!showTranscriptSearch) {
+                                        transcriptSearchQuery = ""
+                                        activeSearchMatchOrdinal = 0
+                                    }
+                                },
                                 onCopy = {
                                     haptics.tap()
                                     val copyText = recording.fullTranscript.ifBlank {
@@ -449,9 +530,7 @@ fun DetailScreen(
                                 },
                                 onExportTxt = {
                                     haptics.tap()
-                                    exportTxtLauncher.launch(
-                                        ExportUtils.defaultExportTxtFileName(recording.title),
-                                    )
+                                    showExportSheet = true
                                 },
                                 onShareAudio = {
                                     haptics.tap()
@@ -471,6 +550,8 @@ fun DetailScreen(
                                     if (uiState.isEditingTranscript) {
                                         viewModel.saveEditedTranscript()
                                     } else {
+                                        showTranscriptSearch = false
+                                        transcriptSearchQuery = ""
                                         viewModel.startEditingTranscript()
                                     }
                                 },
@@ -483,6 +564,39 @@ fun DetailScreen(
                                     thickness = 1.dp,
                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                                 )
+
+                                if (showTranscriptSearch && hasTranscriptText && !uiState.isEditingTranscript) {
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    TranscriptSearchBar(
+                                        query = transcriptSearchQuery,
+                                        onQueryChange = { next ->
+                                            transcriptSearchQuery = next
+                                            activeSearchMatchOrdinal = 0
+                                        },
+                                        matchCount = matchingSegmentIndices.size,
+                                        currentMatchOrdinal = clampedMatchOrdinal,
+                                        onPreviousMatch = {
+                                            if (matchingSegmentIndices.isNotEmpty()) {
+                                                haptics.tap()
+                                                activeSearchMatchOrdinal =
+                                                    (clampedMatchOrdinal - 1 + matchingSegmentIndices.size) % matchingSegmentIndices.size
+                                            }
+                                        },
+                                        onNextMatch = {
+                                            if (matchingSegmentIndices.isNotEmpty()) {
+                                                haptics.tap()
+                                                activeSearchMatchOrdinal =
+                                                    (clampedMatchOrdinal + 1) % matchingSegmentIndices.size
+                                            }
+                                        },
+                                        onClose = {
+                                            haptics.tap()
+                                            showTranscriptSearch = false
+                                            transcriptSearchQuery = ""
+                                            activeSearchMatchOrdinal = 0
+                                        },
+                                    )
+                                }
 
                                 Spacer(modifier = Modifier.height(22.dp))
 
@@ -509,6 +623,8 @@ fun DetailScreen(
                                                     onSeekTo = viewModel::seekTo,
                                                     onRetranscribe = { showLanguageSheet = true },
                                                     onRenameSpeaker = { oldLabel -> pendingRenameSpeaker = oldLabel },
+                                                    searchQuery = transcriptSearchQuery,
+                                                    focusedMatchSegmentIndex = focusedMatchSegmentIndex,
                                                 )
                                             }
                                             BreathingTranscriptionCard(
@@ -555,6 +671,8 @@ fun DetailScreen(
                                                 onSeekTo = viewModel::seekTo,
                                                 onRetranscribe = { showLanguageSheet = true },
                                                 onRenameSpeaker = { oldLabel -> pendingRenameSpeaker = oldLabel },
+                                                searchQuery = transcriptSearchQuery,
+                                                focusedMatchSegmentIndex = focusedMatchSegmentIndex,
                                             )
                                         }
                                     }
@@ -618,6 +736,8 @@ fun DetailScreen(
                             onSeekTo = viewModel::seekTo,
                             onCycleSpeed = viewModel::cycleSpeed,
                             enabled = isCurrentRecordingLoaded && uiState.playback.errorMessage == null,
+                            skipSilenceEnabled = uiState.playback.skipSilenceEnabled,
+                            onToggleSkipSilence = viewModel::toggleSkipSilence,
                             modifier = Modifier.widthIn(max = 640.dp),
                         )
                     }
@@ -681,6 +801,24 @@ fun DetailScreen(
                     Text(text = "Keep editing")
                 }
             },
+        )
+    }
+
+    if (showExportSheet && recording != null) {
+        ExportFormatBottomSheet(
+            onSelectTxt = {
+                showExportSheet = false
+                exportTxtLauncher.launch(ExportUtils.defaultExportTxtFileName(recording.title))
+            },
+            onSelectSrt = {
+                showExportSheet = false
+                exportSrtLauncher.launch(ExportUtils.defaultExportSrtFileName(recording.title))
+            },
+            onSelectMarkdown = {
+                showExportSheet = false
+                exportMarkdownLauncher.launch(ExportUtils.defaultExportMarkdownFileName(recording.title))
+            },
+            onDismiss = { showExportSheet = false },
         )
     }
 
@@ -1025,6 +1163,9 @@ private fun ActionChipRow(
     canExport: Boolean,
     canEdit: Boolean,
     isEditing: Boolean,
+    canSearch: Boolean,
+    isSearchOpen: Boolean,
+    onToggleSearch: () -> Unit,
     onCopy: () -> Unit,
     onExportTxt: () -> Unit,
     onShareAudio: () -> Unit,
@@ -1039,6 +1180,15 @@ private fun ActionChipRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Spacer(modifier = Modifier.width(16.dp))
+        if (canSearch) {
+            ActionPill(
+                label = "Find",
+                icon = Icons.Rounded.Search,
+                enabled = true,
+                highlighted = isSearchOpen,
+                onClick = onToggleSearch,
+            )
+        }
         ActionPill(
             label = "Copy",
             icon = Icons.Rounded.ContentCopy,
@@ -1046,7 +1196,7 @@ private fun ActionChipRow(
             onClick = onCopy,
         )
         ActionPill(
-            label = "Export .txt",
+            label = "Export",
             icon = Icons.Rounded.FileDownload,
             enabled = canExport,
             onClick = onExportTxt,
@@ -1211,6 +1361,8 @@ private fun TranscriptReaderSection(
     onSeekTo: (Long) -> Unit,
     onRetranscribe: () -> Unit,
     onRenameSpeaker: (String) -> Unit = {},
+    searchQuery: String = "",
+    focusedMatchSegmentIndex: Int = -1,
 ) {
     val haptics = rememberVoicePadHaptics()
     val reducedMotion = LocalReducedMotion.current
@@ -1300,9 +1452,22 @@ private fun TranscriptReaderSection(
         }
     }
 
+    LaunchedEffect(focusedMatchSegmentIndex, searchQuery) {
+        if (focusedMatchSegmentIndex < 0 || searchQuery.isBlank()) return@LaunchedEffect
+        val segOffset = segmentOffsets[focusedMatchSegmentIndex] ?: return@LaunchedEffect
+        val targetScroll = (sectionTopY + segOffset - scrollAnchorPx).coerceAtLeast(0)
+        if (reducedMotion) {
+            scrollState.scrollTo(targetScroll)
+        } else {
+            scrollState.animateScrollTo(targetScroll, animationSpec = tween(durationMillis = 280))
+        }
+    }
+
     val primaryColor = MaterialTheme.colorScheme.primary
     val primaryContainerColor = MaterialTheme.colorScheme.primaryContainer
     val onPrimaryContainerColor = MaterialTheme.colorScheme.onPrimaryContainer
+    val tertiaryContainerColor = MaterialTheme.colorScheme.tertiaryContainer
+    val onTertiaryContainerColor = MaterialTheme.colorScheme.onTertiaryContainer
     val onSurfaceColor = MaterialTheme.colorScheme.onSurface
     val upcomingWordColor = onSurfaceColor.copy(alpha = 0.50f)
     val upcomingSegmentColor = onSurfaceColor.copy(alpha = 0.72f)
@@ -1322,6 +1487,7 @@ private fun TranscriptReaderSection(
     ) {
         displaySegments.forEachIndexed { index, segment ->
             val isActive = index == activeIndex
+            val isFocusedSearchMatch = index == focusedMatchSegmentIndex && searchQuery.isNotBlank()
             val trimmedText = remember(segment.text) { segment.text.trim() }
             val timedWords = remember(segment) {
                 WordTimingEstimator.resolveTimedWords(segment)
@@ -1356,11 +1522,16 @@ private fun TranscriptReaderSection(
                 label = "segment_pill_text",
             )
             val accentBarColor by animateColorAsState(
-                targetValue = if (isActive) primaryColor else Color.Transparent,
+                targetValue = when {
+                    isActive -> primaryColor
+                    isFocusedSearchMatch -> MaterialTheme.colorScheme.tertiary
+                    else -> Color.Transparent
+                },
                 animationSpec = if (reducedMotion) snap() else tween(durationMillis = 200),
                 label = "segment_accent_bar",
             )
 
+            val trimmedQuery = searchQuery.trim()
             val annotatedText = remember(
                 trimmedText,
                 timedWords,
@@ -1369,9 +1540,13 @@ private fun TranscriptReaderSection(
                 isPlaying,
                 activeIndex,
                 index,
+                trimmedQuery,
+                isFocusedSearchMatch,
                 onSurfaceColor,
                 onPrimaryContainerColor,
                 primaryContainerColor,
+                tertiaryContainerColor,
+                onTertiaryContainerColor,
                 upcomingWordColor,
                 upcomingSegmentColor,
             ) {
@@ -1394,6 +1569,29 @@ private fun TranscriptReaderSection(
                         addStyle(SpanStyle(color = upcomingSegmentColor), 0, trimmedText.length)
                     } else {
                         addStyle(SpanStyle(color = onSurfaceColor), 0, trimmedText.length)
+                    }
+
+                    if (trimmedQuery.isNotEmpty()) {
+                        var searchFrom = 0
+                        while (searchFrom < trimmedText.length) {
+                            val hitIdx = trimmedText.indexOf(trimmedQuery, startIndex = searchFrom, ignoreCase = true)
+                            if (hitIdx < 0) break
+                            val hitEnd = (hitIdx + trimmedQuery.length).coerceAtMost(trimmedText.length)
+                            addStyle(
+                                SpanStyle(
+                                    color = onTertiaryContainerColor,
+                                    background = if (isFocusedSearchMatch) {
+                                        tertiaryContainerColor
+                                    } else {
+                                        tertiaryContainerColor.copy(alpha = 0.55f)
+                                    },
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                hitIdx,
+                                hitEnd,
+                            )
+                            searchFrom = hitEnd
+                        }
                     }
                 }
             }
@@ -1781,6 +1979,203 @@ private fun NotFoundState(
                 text = "Go back",
                 style = MaterialTheme.typography.labelLarge,
             )
+        }
+    }
+}
+
+@Composable
+private fun TranscriptSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    matchCount: Int,
+    currentMatchOrdinal: Int,
+    onPreviousMatch: () -> Unit,
+    onNextMatch: () -> Unit,
+    onClose: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                placeholder = {
+                    Text(
+                        text = "Find in transcript…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    )
+                },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Color.Transparent,
+                    unfocusedBorderColor = Color.Transparent,
+                    focusedContainerColor = Color.Transparent,
+                    unfocusedContainerColor = Color.Transparent,
+                ),
+                modifier = Modifier.weight(1f),
+            )
+            if (query.isNotBlank()) {
+                Text(
+                    text = if (matchCount == 0) "0" else "${currentMatchOrdinal + 1}/$matchCount",
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
+            IconButton(
+                onClick = onPreviousMatch,
+                enabled = matchCount > 1,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowUp,
+                    contentDescription = "Previous match",
+                )
+            }
+            IconButton(
+                onClick = onNextMatch,
+                enabled = matchCount > 1,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = "Next match",
+                )
+            }
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Close search",
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExportFormatBottomSheet(
+    onSelectTxt: () -> Unit,
+    onSelectSrt: () -> Unit,
+    onSelectMarkdown: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "Export transcript",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+            ExportFormatOptionRow(
+                icon = Icons.Rounded.FileDownload,
+                title = "Plain Text (.txt)",
+                subtitle = "Timestamped transcript with speaker labels & notes",
+                onClick = onSelectTxt,
+            )
+            ExportFormatOptionRow(
+                icon = Icons.Rounded.Subtitles,
+                title = "Subtitles (.srt)",
+                subtitle = "Time-synced cues for video editors & players",
+                onClick = onSelectSrt,
+            )
+            ExportFormatOptionRow(
+                icon = Icons.Rounded.Description,
+                title = "Markdown (.md)",
+                subtitle = "Structured headings & speaker sections for notes apps",
+                onClick = onSelectMarkdown,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ExportFormatOptionRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 64.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

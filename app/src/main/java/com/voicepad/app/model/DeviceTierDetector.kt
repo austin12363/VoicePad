@@ -81,6 +81,7 @@ data class DeviceCapabilities(
                 WhisperModelVariant.BASE -> ModelHeadroomStatus.SAFE
                 WhisperModelVariant.SMALL -> ModelHeadroomStatus.RECOMMENDED
                 WhisperModelVariant.LARGE_V3_TURBO -> ModelHeadroomStatus.EXCEEDS_HEADROOM
+                WhisperModelVariant.LARGE_V3 -> ModelHeadroomStatus.HIGH_OOM_RISK
             }
             DeviceTier.ENTRY_LOW_RAM -> when (variant) {
                 WhisperModelVariant.BASE -> ModelHeadroomStatus.RECOMMENDED
@@ -91,7 +92,9 @@ data class DeviceCapabilities(
                         ModelHeadroomStatus.SAFE
                     }
                 }
-                WhisperModelVariant.LARGE_V3_TURBO -> ModelHeadroomStatus.HIGH_OOM_RISK
+                WhisperModelVariant.LARGE_V3_TURBO,
+                WhisperModelVariant.LARGE_V3,
+                -> ModelHeadroomStatus.HIGH_OOM_RISK
             }
         }
     }
