@@ -17,7 +17,7 @@ val rawVersionName = (findProperty("voicepadVersionName") as? String)
     ?.trim()
     ?.removePrefix("v")
     ?.takeIf { it.isNotEmpty() }
-    ?: "1.7.0"
+    ?: "1.8.0"
 
 fun parseVersionCode(versionName: String): Int {
     val core = versionName.substringBefore("-").substringBefore("+")
@@ -543,8 +543,134 @@ val downloadLlamaAndroidAar by tasks.registering {
     }
 }
 
+val sileroVadOnnxUrl =
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.int8.onnx"
+val sileroVadOnnxFile = layout.projectDirectory
+    .file("src/main/assets/silero_vad.int8.onnx")
+    .asFile
+val sileroVadOnnxExpectedSize = 212860L
+val sileroVadOnnxExpectedSha256 =
+    "c36d490aff5ab924ca6c7aeec4d8f6bd3d22db6fa17611b9c5b17eae58ac3a20"
+
+val downloadSileroVadOnnx by tasks.registering {
+    group = "setup"
+    description = "Downloads and verifies silero_vad.int8.onnx (neural VAD model for speech alignment)"
+    outputs.file(sileroVadOnnxFile)
+    outputs.upToDateWhen {
+        sileroVadOnnxFile.isFile &&
+            sileroVadOnnxFile.length() == sileroVadOnnxExpectedSize &&
+            computeSha256(sileroVadOnnxFile) == sileroVadOnnxExpectedSha256
+    }
+
+    doLast {
+        if (
+            sileroVadOnnxFile.isFile &&
+            sileroVadOnnxFile.length() == sileroVadOnnxExpectedSize &&
+            computeSha256(sileroVadOnnxFile) == sileroVadOnnxExpectedSha256
+        ) {
+            logger.lifecycle("Verified existing ${sileroVadOnnxFile.name}")
+            return@doLast
+        }
+
+        sileroVadOnnxFile.parentFile.mkdirs()
+        val partFile = File(sileroVadOnnxFile.parentFile, "${sileroVadOnnxFile.name}.part")
+        if (partFile.exists()) {
+            partFile.delete()
+        }
+
+        try {
+            var currentUrl = sileroVadOnnxUrl
+            val connection: HttpURLConnection
+            var redirects = 0
+            while (true) {
+                val conn = (URI(currentUrl).toURL().openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 30_000
+                    readTimeout = 120_000
+                    setRequestProperty("User-Agent", "VoicePad-Gradle")
+                }
+                val code = conn.responseCode
+                if (code in setOf(301, 302, 303, 307, 308)) {
+                    val location = conn.getHeaderField("Location")
+                        ?: error("HTTP $code redirect without Location header from $currentUrl")
+                    conn.disconnect()
+                    redirects++
+                    if (redirects > 10) {
+                        error("Too many HTTP redirects while downloading $sileroVadOnnxUrl")
+                    }
+                    currentUrl = URI(currentUrl).resolve(location).toString()
+                    continue
+                }
+                if (code != HttpURLConnection.HTTP_OK) {
+                    conn.disconnect()
+                    error("Failed to download $sileroVadOnnxUrl (HTTP $code from $currentUrl)")
+                }
+                connection = conn
+                break
+            }
+
+            logger.lifecycle("Downloading $sileroVadOnnxUrl ...")
+            val digest = MessageDigest.getInstance("SHA-256")
+            var totalBytes = 0L
+            try {
+                connection.inputStream.buffered(64 * 1024).use { input ->
+                    partFile.outputStream().buffered(64 * 1024).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
+                            totalBytes += read
+                        }
+                    }
+                }
+            } finally {
+                connection.disconnect()
+            }
+
+            if (totalBytes != sileroVadOnnxExpectedSize) {
+                error(
+                    "Size mismatch for ${sileroVadOnnxFile.name}: " +
+                        "expected $sileroVadOnnxExpectedSize bytes, got $totalBytes bytes",
+                )
+            }
+
+            val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+            if (actualSha256 != sileroVadOnnxExpectedSha256) {
+                error(
+                    "SHA-256 mismatch for ${sileroVadOnnxFile.name}: " +
+                        "expected $sileroVadOnnxExpectedSha256, got $actualSha256",
+                )
+            }
+
+            try {
+                Files.move(
+                    partFile.toPath(),
+                    sileroVadOnnxFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(
+                    partFile.toPath(),
+                    sileroVadOnnxFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
+            logger.lifecycle("Downloaded and verified ${sileroVadOnnxFile.name} ($totalBytes bytes)")
+        } catch (t: Throwable) {
+            if (partFile.exists()) {
+                partFile.delete()
+            }
+            throw t
+        }
+    }
+}
+
 tasks.named("preBuild") {
     dependsOn(downloadLlamaAndroidAar)
+    dependsOn(downloadSileroVadOnnx)
 }
 
 dependencies {

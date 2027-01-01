@@ -7,14 +7,24 @@ data class AudioChunk(
     val startMs: Long,
     val endMs: Long,
     val samples: FloatArray,
+    val vadProbabilities: FloatArray? = null,
+    val vadFrameMs: Long = DEFAULT_VAD_FRAME_MS,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is AudioChunk) return false
+        val vadMatches = when {
+            vadProbabilities == null && other.vadProbabilities == null -> true
+            vadProbabilities != null && other.vadProbabilities != null ->
+                vadProbabilities.contentEquals(other.vadProbabilities)
+            else -> false
+        }
         return index == other.index &&
             startMs == other.startMs &&
             endMs == other.endMs &&
-            samples.contentEquals(other.samples)
+            vadFrameMs == other.vadFrameMs &&
+            samples.contentEquals(other.samples) &&
+            vadMatches
     }
 
     override fun hashCode(): Int {
@@ -22,7 +32,13 @@ data class AudioChunk(
         result = 31 * result + startMs.hashCode()
         result = 31 * result + endMs.hashCode()
         result = 31 * result + samples.contentHashCode()
+        result = 31 * result + (vadProbabilities?.contentHashCode() ?: 0)
+        result = 31 * result + vadFrameMs.hashCode()
         return result
+    }
+
+    companion object {
+        const val DEFAULT_VAD_FRAME_MS: Long = 32L
     }
 }
 
@@ -384,10 +400,244 @@ object AudioChunker {
         return sqrt(sumSq / (end - start).coerceAtLeast(1))
     }
 
+    /**
+     * Groups neural VAD speech probabilities into natural phrase-sized chunks with
+     * hysteresis, brief consonant-dip bridging, safe midpoint-clamped padding, and
+     * per-chunk sliced VAD probability arrays for downstream word alignment.
+     */
+    fun chunkByNeuralVad(
+        samples16k: FloatArray,
+        vadProbabilities: FloatArray,
+        vadFrameMs: Long = AudioChunk.DEFAULT_VAD_FRAME_MS,
+        sampleRate: Int = AudioResampler.WHISPER_SAMPLE_RATE,
+        minChunkSeconds: Float = 1.5f,
+        targetChunkSeconds: Float = 8.0f,
+        maxChunkSeconds: Float = 15.0f,
+        pauseMs: Long = UTTERANCE_PAUSE_MS,
+    ): List<AudioChunk> {
+        require(sampleRate > 0) { "sampleRate must be positive, was $sampleRate" }
+        require(vadFrameMs > 0L) { "vadFrameMs must be positive, was $vadFrameMs" }
+        require(minChunkSeconds > 0f) { "minChunkSeconds must be positive, was $minChunkSeconds" }
+        require(targetChunkSeconds >= minChunkSeconds) {
+            "targetChunkSeconds ($targetChunkSeconds) must be >= minChunkSeconds ($minChunkSeconds)"
+        }
+        require(maxChunkSeconds >= targetChunkSeconds) {
+            "maxChunkSeconds ($maxChunkSeconds) must be >= targetChunkSeconds ($targetChunkSeconds)"
+        }
+
+        if (samples16k.isEmpty() || vadProbabilities.isEmpty()) return emptyList()
+
+        val rawSpans = extractNeuralSpeechSpans(
+            vadProbabilities = vadProbabilities,
+            vadFrameMs = vadFrameMs,
+        )
+        if (rawSpans.isEmpty()) return emptyList()
+
+        val minChunkMs = (minChunkSeconds * 1000f).toLong().coerceAtLeast(1L)
+        val targetChunkMs = (targetChunkSeconds * 1000f).toLong().coerceAtLeast(minChunkMs)
+        val maxChunkMs = (maxChunkSeconds * 1000f).toLong().coerceAtLeast(targetChunkMs)
+        val effectivePauseMs = pauseMs.coerceIn(150L, 1_500L)
+        val totalDurationMs = samplesToMs(samples16k.size, sampleRate)
+        val maxSpanFrames = (maxChunkMs / vadFrameMs).toInt().coerceAtLeast(2)
+        val targetSpanFrames = (targetChunkMs / vadFrameMs).toInt().coerceIn(1, maxSpanFrames)
+
+        // First split any individual speech span longer than maxChunkMs.
+        val boundedSpans = mutableListOf<FrameSpan>()
+        for (span in rawSpans) {
+            var currentStart = span.startFrame
+            while ((span.endFrame - currentStart) * vadFrameMs > maxChunkMs &&
+                span.endFrame - currentStart > 2
+            ) {
+                val splitFrame = findNeuralSplitFrame(
+                    samples = samples16k,
+                    vadProbabilities = vadProbabilities,
+                    vadFrameMs = vadFrameMs,
+                    sampleRate = sampleRate,
+                    spanStart = currentStart,
+                    spanEnd = span.endFrame,
+                    targetFrames = targetSpanFrames,
+                    maxFrames = maxSpanFrames,
+                )
+                boundedSpans += FrameSpan(currentStart, splitFrame)
+                currentStart = splitFrame
+            }
+            if (span.endFrame > currentStart) {
+                boundedSpans += FrameSpan(currentStart, span.endFrame)
+            }
+        }
+        if (boundedSpans.isEmpty()) return emptyList()
+
+        // Group adjacent speech spans into natural phrase chunks.
+        val groupedChunks = mutableListOf<FrameSpan>()
+        var groupStart = boundedSpans.first().startFrame
+        var groupEnd = boundedSpans.first().endFrame
+
+        for (i in 1 until boundedSpans.size) {
+            val next = boundedSpans[i]
+            val gapMs = ((next.startFrame - groupEnd) * vadFrameMs).coerceAtLeast(0L)
+            val currentDurationMs = (groupEnd - groupStart) * vadFrameMs
+            val projectedDurationMs = (next.endFrame - groupStart) * vadFrameMs
+
+            val shouldSplit =
+                (gapMs >= effectivePauseMs && currentDurationMs >= minChunkMs) ||
+                    (gapMs >= VAD_SOFT_BREAK_GAP_MS && projectedDurationMs > targetChunkMs) ||
+                    (projectedDurationMs > maxChunkMs)
+
+            if (shouldSplit) {
+                groupedChunks += FrameSpan(groupStart, groupEnd)
+                groupStart = next.startFrame
+                groupEnd = next.endFrame
+            } else {
+                groupEnd = next.endFrame
+            }
+        }
+        groupedChunks += FrameSpan(groupStart, groupEnd)
+
+        val chunks = ArrayList<AudioChunk>(groupedChunks.size)
+        for (i in groupedChunks.indices) {
+            val span = groupedChunks[i]
+            val rawStartMs = (span.startFrame * vadFrameMs).coerceIn(0L, totalDurationMs)
+            val rawEndMs = (span.endFrame * vadFrameMs).coerceIn(rawStartMs, totalDurationMs)
+
+            val prevLimitMs = if (i == 0) {
+                0L
+            } else {
+                val prevRawEndMs = (groupedChunks[i - 1].endFrame * vadFrameMs).coerceIn(0L, totalDurationMs)
+                (prevRawEndMs + rawStartMs) / 2L
+            }
+            val nextLimitMs = if (i == groupedChunks.lastIndex) {
+                totalDurationMs
+            } else {
+                val nextRawStartMs = (groupedChunks[i + 1].startFrame * vadFrameMs).coerceIn(0L, totalDurationMs)
+                (rawEndMs + nextRawStartMs) / 2L
+            }
+
+            val paddedStartMs = (rawStartMs - VAD_PAD_MS).coerceIn(prevLimitMs, rawStartMs)
+            val paddedEndMs = (rawEndMs + VAD_PAD_MS).coerceIn(rawEndMs, nextLimitMs)
+
+            val startSample = msToSampleIndex(paddedStartMs, sampleRate).coerceIn(0, samples16k.size)
+            val endSample = msToSampleIndex(paddedEndMs, sampleRate).coerceIn(startSample, samples16k.size)
+            if (endSample <= startSample) continue
+
+            val vadStartFrame = (paddedStartMs / vadFrameMs).toInt().coerceIn(0, vadProbabilities.size)
+            val vadEndFrame = (((paddedEndMs + vadFrameMs - 1L) / vadFrameMs).toInt())
+                .coerceIn(vadStartFrame, vadProbabilities.size)
+            val vadSlice = vadProbabilities.copyOfRange(vadStartFrame, vadEndFrame)
+
+            chunks += AudioChunk(
+                index = chunks.size,
+                startMs = samplesToMs(startSample, sampleRate),
+                endMs = samplesToMs(endSample, sampleRate),
+                samples = samples16k.copyOfRange(startSample, endSample),
+                vadProbabilities = vadSlice,
+                vadFrameMs = vadFrameMs,
+            )
+        }
+        return chunks
+    }
+
+    private fun extractNeuralSpeechSpans(
+        vadProbabilities: FloatArray,
+        vadFrameMs: Long,
+    ): List<FrameSpan> {
+        val raw = mutableListOf<FrameSpan>()
+        var inSpeech = false
+        var startFrame = 0
+
+        for (i in vadProbabilities.indices) {
+            val prob = vadProbabilities[i].takeIf { it.isFinite() } ?: 0f
+            if (!inSpeech && prob >= VAD_ENTER_THRESHOLD) {
+                inSpeech = true
+                startFrame = i
+            } else if (inSpeech && prob < VAD_EXIT_THRESHOLD) {
+                raw += FrameSpan(startFrame, i)
+                inSpeech = false
+            }
+        }
+        if (inSpeech) {
+            raw += FrameSpan(startFrame, vadProbabilities.size)
+        }
+        if (raw.isEmpty()) return emptyList()
+
+        // Bridge short silent dips (< 120 ms) so stop consonants don't fracture words.
+        val maxBridgeFrames = (VAD_BRIDGE_GAP_MS / vadFrameMs).toInt().coerceAtLeast(1)
+        val bridged = mutableListOf<FrameSpan>()
+        var curStart = raw.first().startFrame
+        var curEnd = raw.first().endFrame
+        for (i in 1 until raw.size) {
+            val next = raw[i]
+            if (next.startFrame - curEnd < maxBridgeFrames) {
+                curEnd = next.endFrame
+            } else {
+                bridged += FrameSpan(curStart, curEnd)
+                curStart = next.startFrame
+                curEnd = next.endFrame
+            }
+        }
+        bridged += FrameSpan(curStart, curEnd)
+
+        return bridged.filter { (it.endFrame - it.startFrame) * vadFrameMs >= VAD_MIN_SPEECH_MS }
+    }
+
+    private fun findNeuralSplitFrame(
+        samples: FloatArray,
+        vadProbabilities: FloatArray,
+        vadFrameMs: Long,
+        sampleRate: Int,
+        spanStart: Int,
+        spanEnd: Int,
+        targetFrames: Int,
+        maxFrames: Int,
+    ): Int {
+        val hardLimit = (spanStart + maxFrames).coerceAtMost(spanEnd - 1)
+        var searchStart = (spanStart + targetFrames).coerceIn(spanStart + 1, hardLimit)
+        var searchEnd = hardLimit
+
+        if (searchEnd <= searchStart) {
+            searchStart = (spanStart + ((maxFrames * 65L) / 100L).toInt()).coerceIn(spanStart + 1, hardLimit)
+            searchEnd = (spanStart + ((maxFrames * 99L) / 100L).toInt()).coerceIn(searchStart, hardLimit)
+        }
+
+        val frameSamples = ((sampleRate.toLong() * vadFrameMs) / 1000L).toInt().coerceAtLeast(1)
+        var bestFrame = searchEnd
+        var bestProb = Float.POSITIVE_INFINITY
+        var bestRms = Double.POSITIVE_INFINITY
+
+        for (f in searchStart..searchEnd) {
+            val p = vadProbabilities.getOrElse(f) { 0f }.let { if (it.isFinite()) it else 0f }
+            val sStart = (f.toLong() * frameSamples.toLong()).toInt().coerceIn(0, samples.size)
+            val sEnd = (sStart + frameSamples).coerceIn(sStart, samples.size)
+            val rms = if (sEnd > sStart) computeRms(samples, sStart, sEnd) else 0.0
+            if (p < bestProb - 1e-4f || (kotlin.math.abs(p - bestProb) <= 1e-4f && rms < bestRms)) {
+                bestProb = p
+                bestRms = rms
+                bestFrame = f
+            }
+        }
+        return bestFrame.coerceIn(spanStart + 1, spanEnd - 1)
+    }
+
+    private fun msToSampleIndex(ms: Long, sampleRate: Int): Int {
+        return ((ms.coerceAtLeast(0L) * sampleRate.toLong()) / 1000L)
+            .coerceIn(0L, Int.MAX_VALUE.toLong())
+            .toInt()
+    }
+
     private fun samplesToMs(sampleCount: Int, sampleRate: Int): Long {
         return (sampleCount.toLong() * 1000L) / sampleRate.toLong()
     }
 
+    private data class FrameSpan(
+        val startFrame: Int,
+        val endFrame: Int,
+    )
+
     private const val UTTERANCE_FRAME_MS = 20L
     private const val UTTERANCE_PAUSE_MS = 350L
+    private const val VAD_ENTER_THRESHOLD = 0.45f
+    private const val VAD_EXIT_THRESHOLD = 0.28f
+    private const val VAD_BRIDGE_GAP_MS = 120L
+    private const val VAD_MIN_SPEECH_MS = 96L
+    private const val VAD_SOFT_BREAK_GAP_MS = 160L
+    private const val VAD_PAD_MS = 100L
 }

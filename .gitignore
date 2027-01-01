@@ -7,6 +7,8 @@ app/build/
 app/libs/*.aar
 app/libs/*.jar
 app/libs/*.part
+app/src/main/assets/silero_vad.int8.onnx
+app/src/main/assets/*.part
 
 # Local machine & signing files
 local.properties

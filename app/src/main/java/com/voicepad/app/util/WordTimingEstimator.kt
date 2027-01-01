@@ -31,10 +31,17 @@ object WordTimingEstimator {
 
     private const val FRAME_MS = 10L
     private const val MARGIN_MS = 50L
+    private const val VAD_MARGIN_MS = 35L
+    private const val VAD_STRONG_PROB = 0.38
+    private const val VAD_SOFT_PROB = 0.24
+    private const val VAD_TRIM_SOFT_PROB = 0.25
+    private const val VAD_MIN_BAND_RMS = 0.004
+    private const val SPEECH_HP_CUTOFF_HZ = 260.0
+    private const val SPEECH_LP_CUTOFF_HZ = 3_400.0
     private const val BASE_WORD_WEIGHT = 0.6
     private const val MINOR_PAUSE_BONUS = 1.6
     private const val MAJOR_PAUSE_BONUS = 2.8
-    private const val MIN_PAUSE_FRAMES = 7
+    private const val MIN_PAUSE_FRAMES = 6
     private const val MAX_ALIGN_GAPS = 16
 
     fun resolveTimedWords(segment: TranscriptSegment): List<TimedWord> {
@@ -66,14 +73,16 @@ object WordTimingEstimator {
 
     /**
      * Tightens `[chunkStartMs, chunkEndMs]` to the actual voiced speech region
-     * inside [samples16k] (with a [MARGIN_MS] onset/offset guard) so highlights
-     * don't start prematurely during leading silence.
+     * inside [samples16k] (using speech-band filtering and optional neural VAD gating)
+     * so highlights don't start prematurely during leading silence or rumble.
      */
     fun trimSpeechBounds(
         samples16k: FloatArray,
         chunkStartMs: Long,
         chunkEndMs: Long,
         sampleRate: Int = 16_000,
+        vadProbabilities: FloatArray? = null,
+        vadFrameMs: Long = 32L,
     ): Pair<Long, Long> {
         val safeStart = chunkStartMs.coerceAtLeast(0L)
         val safeEnd = maxOf(safeStart, chunkEndMs)
@@ -85,24 +94,51 @@ object WordTimingEstimator {
         val frameCount = samples16k.size / frameSamples
         if (frameCount < 3) return safeStart to safeEnd
 
-        val frameRms = computeFrameRms(samples16k, frameSamples, frameCount)
+        val frameRms = computeBandPassedFrameRms(
+            samples = samples16k,
+            startOffset = 0,
+            endOffset = samples16k.size,
+            frameSamples = frameSamples,
+            frameCount = frameCount,
+            sampleRate = sampleRate,
+        )
         val threshold = computeSpeechThreshold(frameRms)
+        val hasVad = vadProbabilities != null && vadProbabilities.isNotEmpty() && vadFrameMs > 0L
 
-        val firstActive = frameRms.indexOfFirst { it > threshold }
-        val lastActive = frameRms.indexOfLast { it > threshold }
+        var firstActive = -1
+        var lastActive = -1
+        var usedVad = false
+        if (hasVad) {
+            for (i in 0 until frameCount) {
+                val p = sampleVadProbability(vadProbabilities, vadFrameMs, i, FRAME_MS) ?: continue
+                val active = (p >= VAD_STRONG_PROB && frameRms[i] > VAD_MIN_BAND_RMS) ||
+                    (p >= VAD_TRIM_SOFT_PROB && frameRms[i] > threshold)
+                if (active) {
+                    if (firstActive < 0) firstActive = i
+                    lastActive = i
+                }
+            }
+            usedVad = firstActive >= 0
+        }
+
+        if (!usedVad) {
+            firstActive = frameRms.indexOfFirst { it > threshold }
+            lastActive = frameRms.indexOfLast { it > threshold }
+        }
         if (firstActive < 0 || lastActive < firstActive) {
             return safeStart to safeEnd
         }
 
-        val trimmedStart = (safeStart + firstActive * FRAME_MS - MARGIN_MS).coerceIn(safeStart, safeEnd)
-        val trimmedEnd = (safeStart + (lastActive + 1) * FRAME_MS + MARGIN_MS).coerceIn(trimmedStart, safeEnd)
+        val guardMs = if (usedVad) VAD_MARGIN_MS else MARGIN_MS
+        val trimmedStart = (safeStart + firstActive * FRAME_MS - guardMs).coerceIn(safeStart, safeEnd)
+        val trimmedEnd = (safeStart + (lastActive + 1) * FRAME_MS + guardMs).coerceIn(trimmedStart, safeEnd)
         return trimmedStart to trimmedEnd
     }
 
     /**
-     * Aligns spoken words to chunk audio using a 10ms log-compressed voiced-activity
-     * CDF and dynamic-programming silent-gap matching so highlights lock onto real
-     * speech bursts and pause cleanly over mid-sentence silences without loudness skew.
+     * Aligns spoken words to chunk audio using a 10ms speech-band log-compressed
+     * voiced-activity CDF with optional neural VAD gating, syllable-onset flux, and
+     * dynamic-programming silent-gap matching.
      */
     fun alignWordsWithAudio(
         segmentText: String,
@@ -110,6 +146,8 @@ object WordTimingEstimator {
         chunkStartMs: Long,
         chunkEndMs: Long,
         sampleRate: Int = 16_000,
+        vadProbabilities: FloatArray? = null,
+        vadFrameMs: Long = 32L,
     ): AlignedSegmentTiming {
         val safeStart = chunkStartMs.coerceAtLeast(0L)
         val safeEnd = maxOf(safeStart, chunkEndMs)
@@ -123,6 +161,8 @@ object WordTimingEstimator {
             chunkStartMs = safeStart,
             chunkEndMs = safeEnd,
             sampleRate = sampleRate,
+            vadProbabilities = vadProbabilities,
+            vadFrameMs = vadFrameMs,
         )
         val spanMs = trimmedEnd - trimmedStart
         if (samples16k.isEmpty() || sampleRate <= 0 || spanMs <= 0L) {
@@ -135,7 +175,8 @@ object WordTimingEstimator {
         }
 
         val frameSamples = ((sampleRate.toLong() * FRAME_MS) / 1000L).toInt().coerceAtLeast(1)
-        val startOffsetSamples = (((trimmedStart - safeStart).coerceAtLeast(0L) * sampleRate) / 1000L).toInt()
+        val trimOffsetMs = (trimmedStart - safeStart).coerceAtLeast(0L)
+        val startOffsetSamples = ((trimOffsetMs * sampleRate) / 1000L).toInt()
         val endOffsetSamples = (((trimmedEnd - safeStart).coerceAtLeast(0L) * sampleRate) / 1000L)
             .toInt()
             .coerceIn(startOffsetSamples, samples16k.size)
@@ -150,22 +191,67 @@ object WordTimingEstimator {
             )
         }
 
-        val frameRms = DoubleArray(frameCount) { idx ->
-            val fStart = startOffsetSamples + idx * frameSamples
-            val fEnd = (fStart + frameSamples).coerceAtMost(endOffsetSamples)
-            computeRms(samples16k, fStart, fEnd)
-        }
+        val frameRms = computeBandPassedFrameRms(
+            samples = samples16k,
+            startOffset = startOffsetSamples,
+            endOffset = endOffsetSamples,
+            frameSamples = frameSamples,
+            frameCount = frameCount,
+            sampleRate = sampleRate,
+        )
         val threshold = computeSpeechThreshold(frameRms)
+        val hasVad = vadProbabilities != null && vadProbabilities.isNotEmpty() && vadFrameMs > 0L
 
-        // Cumulative log-compressed voiced activity CDF (10ms frames, bridging 1-frame consonant dips).
+        val onsetFlux = DoubleArray(frameCount) { i ->
+            if (i == 0) {
+                0.0
+            } else {
+                val delta = (frameRms[i] - frameRms[i - 1]).coerceAtLeast(0.0)
+                (delta / maxOf(frameRms[i], threshold, 1e-4)).coerceIn(0.0, 1.0)
+            }
+        }
+        val sortedFlux = onsetFlux.copyOf().apply { sort() }
+        val fluxNorm = sortedFlux[((sortedFlux.size - 1) * 90) / 100].coerceAtLeast(0.05)
+
+        val vadProbs = if (hasVad) {
+            DoubleArray(frameCount) { i ->
+                sampleVadProbability(
+                    vadProbabilities = vadProbabilities,
+                    vadFrameMs = vadFrameMs,
+                    frameIndex = i,
+                    frameMs = FRAME_MS,
+                    offsetMs = trimOffsetMs,
+                ) ?: 0.0
+            }
+        } else {
+            null
+        }
+
+        val rawActive = BooleanArray(frameCount) { i ->
+            if (vadProbs != null) {
+                (vadProbs[i] >= VAD_STRONG_PROB && frameRms[i] > VAD_MIN_BAND_RMS) ||
+                    (vadProbs[i] >= VAD_SOFT_PROB && frameRms[i] > threshold)
+            } else {
+                frameRms[i] > threshold
+            }
+        }
+
+        // Cumulative speech-band log-compressed voiced activity CDF (10ms frames, bridging 1-frame dips).
         val cdf = DoubleArray(frameCount + 1)
         var totalEnergy = 0.0
         for (i in 0 until frameCount) {
-            val active = frameRms[i] > threshold ||
-                (i > 0 && i < frameCount - 1 && frameRms[i - 1] > threshold && frameRms[i + 1] > threshold)
+            val active = rawActive[i] || (i > 0 && i < frameCount - 1 && rawActive[i - 1] && rawActive[i + 1])
             val voicedWeight = if (active) {
                 val ratio = (frameRms[i] / threshold.coerceAtLeast(1e-6)).coerceAtLeast(1.0)
-                0.55 + 0.45 * kotlin.math.ln(1.0 + (ratio - 1.0).coerceAtMost(8.0))
+                val normalizedFlux = (onsetFlux[i] / fluxNorm).coerceIn(0.0, 2.0)
+                val baseWeight = 0.50 +
+                    0.35 * kotlin.math.ln(1.0 + (ratio - 1.0).coerceIn(0.0, 8.0)) +
+                    0.22 * normalizedFlux
+                if (vadProbs != null) {
+                    (0.40 + 0.60 * vadProbs[i].coerceIn(0.0, 1.0)) * baseWeight
+                } else {
+                    baseWeight
+                }
             } else {
                 0.0
             }
@@ -456,30 +542,79 @@ object WordTimingEstimator {
         return safeEnd.toDouble()
     }
 
-    private fun computeFrameRms(samples: FloatArray, frameSamples: Int, frameCount: Int): DoubleArray =
-        DoubleArray(frameCount) { idx ->
-            val start = idx * frameSamples
-            val end = (start + frameSamples).coerceAtMost(samples.size)
-            computeRms(samples, start, end)
+    private fun computeBandPassedFrameRms(
+        samples: FloatArray,
+        startOffset: Int,
+        endOffset: Int,
+        frameSamples: Int,
+        frameCount: Int,
+        sampleRate: Int,
+    ): DoubleArray {
+        val result = DoubleArray(frameCount)
+        if (frameCount <= 0 || frameSamples <= 0 || sampleRate <= 0 || endOffset <= startOffset) {
+            return result
         }
+        val dt = 1.0 / sampleRate.toDouble()
+        val rcHp = 1.0 / (2.0 * kotlin.math.PI * SPEECH_HP_CUTOFF_HZ)
+        val alphaHp = rcHp / (rcHp + dt)
+        val rcLp = 1.0 / (2.0 * kotlin.math.PI * SPEECH_LP_CUTOFF_HZ)
+        val alphaLp = dt / (rcLp + dt)
+
+        var prevX = 0.0
+        var hpOut = 0.0
+        var lpOut = 0.0
+
+        for (frameIdx in 0 until frameCount) {
+            val fStart = startOffset + frameIdx * frameSamples
+            val fEnd = (fStart + frameSamples).coerceAtMost(endOffset)
+            var sumSq = 0.0
+            var count = 0
+            for (i in fStart until fEnd) {
+                val raw = samples[i]
+                val x = if (raw.isFinite()) raw.toDouble() else 0.0
+                hpOut = alphaHp * (hpOut + x - prevX)
+                prevX = x
+                lpOut += alphaLp * (hpOut - lpOut)
+                sumSq += lpOut * lpOut
+                count++
+            }
+            result[frameIdx] = sqrt(sumSq / count.coerceAtLeast(1))
+        }
+        return result
+    }
+
+    private fun sampleVadProbability(
+        vadProbabilities: FloatArray?,
+        vadFrameMs: Long,
+        frameIndex: Int,
+        frameMs: Long = FRAME_MS,
+        offsetMs: Long = 0L,
+    ): Double? {
+        if (vadProbabilities == null || vadProbabilities.isEmpty() || vadFrameMs <= 0L) {
+            return null
+        }
+        val timeMs = offsetMs.toDouble() + frameIndex * frameMs.toDouble() + frameMs.toDouble() * 0.5
+        val pos = (timeMs / vadFrameMs.toDouble()) - 0.5
+        val lastIdx = vadProbabilities.lastIndex
+        if (pos <= 0.0) {
+            return (vadProbabilities[0].takeIf { it.isFinite() } ?: 0f).toDouble().coerceIn(0.0, 1.0)
+        }
+        if (pos >= lastIdx.toDouble()) {
+            return (vadProbabilities[lastIdx].takeIf { it.isFinite() } ?: 0f).toDouble().coerceIn(0.0, 1.0)
+        }
+        val i0 = pos.toInt().coerceIn(0, lastIdx)
+        val i1 = (i0 + 1).coerceAtMost(lastIdx)
+        val frac = (pos - i0).coerceIn(0.0, 1.0)
+        val v0 = (vadProbabilities[i0].takeIf { it.isFinite() } ?: 0f).toDouble().coerceIn(0.0, 1.0)
+        val v1 = (vadProbabilities[i1].takeIf { it.isFinite() } ?: 0f).toDouble().coerceIn(0.0, 1.0)
+        return (v0 + (v1 - v0) * frac).coerceIn(0.0, 1.0)
+    }
 
     private fun computeSpeechThreshold(frameRms: DoubleArray): Double {
         val sorted = frameRms.copyOf().apply { sort() }
         val p15 = sorted[((sorted.size - 1) * 15) / 100]
         val p90 = sorted[((sorted.size - 1) * 90) / 100]
         return maxOf(0.010, p15 * 2.0, p90 * 0.07)
-    }
-
-    private fun computeRms(samples: FloatArray, start: Int, end: Int): Double {
-        var sumSq = 0.0
-        for (i in start until end) {
-            val s = samples[i]
-            if (s.isFinite()) {
-                val d = s.toDouble()
-                sumSq += d * d
-            }
-        }
-        return sqrt(sumSq / (end - start).coerceAtLeast(1))
     }
 
     private fun extractTokens(text: String): List<RawToken> {

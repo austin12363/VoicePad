@@ -66,6 +66,7 @@ class TranscriptionWorker(
         val whisperEngine = SpeechRuntimeDependencies.whisperEngine
             ?: return Result.failure()
         val speakerDiarizer = SpeechRuntimeDependencies.speakerDiarizerEngine
+        val neuralVad = SpeechRuntimeDependencies.neuralVadEngine
 
         val capabilities = modelManager.deviceCapabilities
         val prefs = runCatching {
@@ -139,6 +140,8 @@ class TranscriptionWorker(
                 audioFile = audioFile,
                 tuning = tuning,
                 computeWaveform = needsWaveform,
+                neuralVad = neuralVad,
+                releaseVadAfter = isLowRamTier,
             )
             currentCoroutineContext().ensureActive()
 
@@ -250,6 +253,8 @@ class TranscriptionWorker(
                             samples16k = chunk.samples,
                             chunkStartMs = chunk.startMs,
                             chunkEndMs = chunk.endMs,
+                            vadProbabilities = chunk.vadProbabilities,
+                            vadFrameMs = chunk.vadFrameMs,
                         )
                     } else {
                         null
@@ -397,10 +402,12 @@ class TranscriptionWorker(
      * for imported files, and slices into utterance chunks so the full PCM buffer is
      * immediately eligible for GC on return.
      */
-    private fun loadResampledChunksAndMetadata(
+    private suspend fun loadResampledChunksAndMetadata(
         audioFile: File,
         tuning: WhisperTuningConfig,
         computeWaveform: Boolean,
+        neuralVad: NeuralVadEngine?,
+        releaseVadAfter: Boolean,
     ): LoadedAudioChunks {
         val samples16k = OpusToPcmDecoder.decodeTo16kHz(audioFile)
         val decodedDurationMs = ((samples16k.size.toLong() * 1_000L) / AudioResampler.WHISPER_SAMPLE_RATE.toLong())
@@ -410,12 +417,38 @@ class TranscriptionWorker(
         } else {
             null
         }
-        val chunks: MutableList<AudioChunk?> = AudioChunker.chunkByUtterances(
-            samples16k = samples16k,
-            targetChunkSeconds = tuning.targetChunkSeconds,
-            maxChunkSeconds = tuning.maxChunkSeconds,
-            pauseMs = tuning.pauseMs,
-        ).toMutableList()
+
+        val vadCurve = try {
+            neuralVad?.computeFrameProbabilities(samples16k)
+        } finally {
+            if (releaseVadAfter) {
+                runCatching { neuralVad?.release() }
+            }
+        }
+
+        val vadChunks = if (vadCurve != null && vadCurve.probabilities.isNotEmpty()) {
+            AudioChunker.chunkByNeuralVad(
+                samples16k = samples16k,
+                vadProbabilities = vadCurve.probabilities,
+                vadFrameMs = vadCurve.frameDurationMs,
+                targetChunkSeconds = tuning.targetChunkSeconds,
+                maxChunkSeconds = tuning.maxChunkSeconds,
+                pauseMs = tuning.pauseMs,
+            )
+        } else {
+            emptyList()
+        }
+
+        val chunks: MutableList<AudioChunk?> = if (vadChunks.isNotEmpty()) {
+            vadChunks.toMutableList()
+        } else {
+            AudioChunker.chunkByUtterances(
+                samples16k = samples16k,
+                targetChunkSeconds = tuning.targetChunkSeconds,
+                maxChunkSeconds = tuning.maxChunkSeconds,
+                pauseMs = tuning.pauseMs,
+            ).toMutableList()
+        }
         return LoadedAudioChunks(
             chunks = chunks,
             decodedDurationMs = decodedDurationMs,

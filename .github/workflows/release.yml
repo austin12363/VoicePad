@@ -50,6 +50,12 @@ jobs:
           path: app/libs/llama-android-0.1.1.aar
           key: llama-android-aar-v0.1.1-fdccf04c77de4700
 
+      - name: Cache silero_vad.int8.onnx
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/assets/silero_vad.int8.onnx
+          key: silero-vad-int8-c36d490aff5ab924
+
       - name: Resolve tag and version metadata
         id: meta
         env:

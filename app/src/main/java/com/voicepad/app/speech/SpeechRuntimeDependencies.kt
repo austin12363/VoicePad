@@ -9,6 +9,7 @@ import com.voicepad.app.model.ModelManager
 object SpeechRuntimeDependencies {
     @Volatile var recordingRepository: RecordingRepository? = null
     @Volatile var whisperEngine: WhisperEngine? = null
+    @Volatile var neuralVadEngine: NeuralVadEngine? = null
     @Volatile var modelManager: ModelManager? = null
     @Volatile var speakerDiarizerEngine: SpeakerDiarizerEngine? = null
     @Volatile var aiTitleEngine: AiTitleEngine? = null
@@ -20,6 +21,7 @@ object SpeechRuntimeDependencies {
         if (
             recordingRepository != null &&
             whisperEngine != null &&
+            neuralVadEngine != null &&
             modelManager != null &&
             speakerDiarizerEngine != null &&
             aiTitleEngine != null
@@ -31,6 +33,7 @@ object SpeechRuntimeDependencies {
             if (
                 recordingRepository != null &&
                 whisperEngine != null &&
+                neuralVadEngine != null &&
                 modelManager != null &&
                 speakerDiarizerEngine != null &&
                 aiTitleEngine != null
@@ -51,6 +54,9 @@ object SpeechRuntimeDependencies {
             }
             if (whisperEngine == null) {
                 whisperEngine = WhisperEngine(appContext, capabilities)
+            }
+            if (neuralVadEngine == null) {
+                neuralVadEngine = NeuralVadEngine(appContext)
             }
             if (speakerDiarizerEngine == null) {
                 speakerDiarizerEngine = SpeakerDiarizerEngine(appContext, capabilities)

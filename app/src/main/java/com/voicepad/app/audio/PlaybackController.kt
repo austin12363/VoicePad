@@ -286,7 +286,7 @@ class PlaybackController(context: Context) {
     companion object {
         const val MIN_SPEED = 0.75f
         const val MAX_SPEED = 2.0f
-        private const val TICK_INTERVAL_MS = 25L
+        private const val TICK_INTERVAL_MS = 16L
 
         val SPEED_OPTIONS: List<Float> = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
     }

@@ -166,6 +166,9 @@ object OpusToPcmDecoder {
             decoder.start()
 
             val bufferInfo = MediaCodec.BufferInfo()
+            var remainingEncoderDelayFrames = inputFormat
+                .getIntOrDefault(MediaFormat.KEY_ENCODER_DELAY, 0)
+                .coerceIn(0, sampleRate / 2)
             var inputDone = false
             var outputDone = false
             var idlePollsAfterEos = 0
@@ -231,12 +234,15 @@ object OpusToPcmDecoder {
                                         limit(bufferInfo.offset + bufferInfo.size)
                                         order(ByteOrder.LITTLE_ENDIAN)
                                     }
-                                    appendMonoSamples(
+                                    val skipped = appendMonoSamples(
                                         source = chunk,
                                         encoding = pcmEncoding,
                                         channelCount = channelCount,
                                         accumulator = accumulator,
+                                        skipFrames = remainingEncoderDelayFrames,
                                     )
+                                    remainingEncoderDelayFrames =
+                                        (remainingEncoderDelayFrames - skipped).coerceAtLeast(0)
                                     onBufferAppended()
                                 }
                             }
@@ -293,15 +299,25 @@ object OpusToPcmDecoder {
         encoding: Int,
         channelCount: Int,
         accumulator: FloatArrayAccumulator,
-    ) {
+        skipFrames: Int = 0,
+    ): Int {
+        var skipped = 0
         when {
             encoding == AudioFormat.ENCODING_PCM_FLOAT -> {
                 val floatBuffer = source.asFloatBuffer()
                 val frames = floatBuffer.remaining() / channelCount
-                if (frames <= 0) return
+                if (frames <= 0) return 0
 
-                accumulator.ensureAdditionalCapacity(frames)
-                for (frame in 0 until frames) {
+                val toSkip = skipFrames.coerceIn(0, frames)
+                if (toSkip > 0) {
+                    floatBuffer.position(floatBuffer.position() + toSkip * channelCount)
+                    skipped = toSkip
+                }
+                val keepFrames = frames - toSkip
+                if (keepFrames <= 0) return skipped
+
+                accumulator.ensureAdditionalCapacity(keepFrames)
+                for (frame in 0 until keepFrames) {
                     var sum = 0f
                     for (ch in 0 until channelCount) {
                         sum += floatBuffer.get()
@@ -313,10 +329,18 @@ object OpusToPcmDecoder {
 
             encoding == AudioFormat.ENCODING_PCM_8BIT -> {
                 val frames = source.remaining() / channelCount
-                if (frames <= 0) return
+                if (frames <= 0) return 0
 
-                accumulator.ensureAdditionalCapacity(frames)
-                for (frame in 0 until frames) {
+                val toSkip = skipFrames.coerceIn(0, frames)
+                if (toSkip > 0) {
+                    source.position(source.position() + toSkip * channelCount)
+                    skipped = toSkip
+                }
+                val keepFrames = frames - toSkip
+                if (keepFrames <= 0) return skipped
+
+                accumulator.ensureAdditionalCapacity(keepFrames)
+                for (frame in 0 until keepFrames) {
                     var sum = 0f
                     for (ch in 0 until channelCount) {
                         val unsigned = source.get().toInt() and 0xFF
@@ -329,10 +353,18 @@ object OpusToPcmDecoder {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
                 encoding == AudioFormat.ENCODING_PCM_24BIT_PACKED -> {
                 val frames = source.remaining() / (channelCount * 3)
-                if (frames <= 0) return
+                if (frames <= 0) return 0
 
-                accumulator.ensureAdditionalCapacity(frames)
-                for (frame in 0 until frames) {
+                val toSkip = skipFrames.coerceIn(0, frames)
+                if (toSkip > 0) {
+                    source.position(source.position() + toSkip * channelCount * 3)
+                    skipped = toSkip
+                }
+                val keepFrames = frames - toSkip
+                if (keepFrames <= 0) return skipped
+
+                accumulator.ensureAdditionalCapacity(keepFrames)
+                for (frame in 0 until keepFrames) {
                     var sum = 0f
                     for (ch in 0 until channelCount) {
                         val b0 = source.get().toInt() and 0xFF
@@ -349,10 +381,18 @@ object OpusToPcmDecoder {
                 encoding == AudioFormat.ENCODING_PCM_32BIT -> {
                 val intBuffer = source.asIntBuffer()
                 val frames = intBuffer.remaining() / channelCount
-                if (frames <= 0) return
+                if (frames <= 0) return 0
 
-                accumulator.ensureAdditionalCapacity(frames)
-                for (frame in 0 until frames) {
+                val toSkip = skipFrames.coerceIn(0, frames)
+                if (toSkip > 0) {
+                    intBuffer.position(intBuffer.position() + toSkip * channelCount)
+                    skipped = toSkip
+                }
+                val keepFrames = frames - toSkip
+                if (keepFrames <= 0) return skipped
+
+                accumulator.ensureAdditionalCapacity(keepFrames)
+                for (frame in 0 until keepFrames) {
                     var sum = 0.0
                     for (ch in 0 until channelCount) {
                         sum += intBuffer.get().toDouble() / 2_147_483_648.0
@@ -364,10 +404,18 @@ object OpusToPcmDecoder {
             else -> {
                 val shortBuffer = source.asShortBuffer()
                 val frames = shortBuffer.remaining() / channelCount
-                if (frames <= 0) return
+                if (frames <= 0) return 0
 
-                accumulator.ensureAdditionalCapacity(frames)
-                for (frame in 0 until frames) {
+                val toSkip = skipFrames.coerceIn(0, frames)
+                if (toSkip > 0) {
+                    shortBuffer.position(shortBuffer.position() + toSkip * channelCount)
+                    skipped = toSkip
+                }
+                val keepFrames = frames - toSkip
+                if (keepFrames <= 0) return skipped
+
+                accumulator.ensureAdditionalCapacity(keepFrames)
+                for (frame in 0 until keepFrames) {
                     var sum = 0f
                     for (ch in 0 until channelCount) {
                         sum += shortBuffer.get().toFloat() / 32_768f
@@ -376,6 +424,7 @@ object OpusToPcmDecoder {
                 }
             }
         }
+        return skipped
     }
 
     private fun MediaFormat.getIntOrDefault(key: String, default: Int): Int {

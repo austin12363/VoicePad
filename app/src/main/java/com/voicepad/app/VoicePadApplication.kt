@@ -30,6 +30,7 @@ class VoicePadApplication : Application() {
                 SpeechRuntimeDependencies.recordingRepository = app.appContainer.recordingRepository
                 SpeechRuntimeDependencies.modelManager = app.appContainer.modelManager
                 SpeechRuntimeDependencies.whisperEngine = app.appContainer.whisperEngine
+                SpeechRuntimeDependencies.neuralVadEngine = app.appContainer.neuralVadEngine
                 SpeechRuntimeDependencies.speakerDiarizerEngine = app.appContainer.speakerDiarizerEngine
                 SpeechRuntimeDependencies.aiTitleEngine = app.appContainer.aiTitleEngine
             }
@@ -37,6 +38,7 @@ class VoicePadApplication : Application() {
         SpeechRuntimeDependencies.recordingRepository = container.recordingRepository
         SpeechRuntimeDependencies.modelManager = container.modelManager
         SpeechRuntimeDependencies.whisperEngine = container.whisperEngine
+        SpeechRuntimeDependencies.neuralVadEngine = container.neuralVadEngine
         SpeechRuntimeDependencies.speakerDiarizerEngine = container.speakerDiarizerEngine
         SpeechRuntimeDependencies.aiTitleEngine = container.aiTitleEngine
 
@@ -70,6 +72,7 @@ class VoicePadApplication : Application() {
         if (releaseModels) {
             applicationScope.launch {
                 runCatching { appContainer.whisperEngine.release() }
+                runCatching { appContainer.neuralVadEngine.release() }
                 runCatching { appContainer.speakerDiarizerEngine.release() }
                 runCatching { appContainer.aiTitleEngine.release() }
             }
@@ -81,6 +84,7 @@ class VoicePadApplication : Application() {
         if (!::appContainer.isInitialized) return
         applicationScope.launch {
             runCatching { appContainer.whisperEngine.release() }
+            runCatching { appContainer.neuralVadEngine.release() }
             runCatching { appContainer.speakerDiarizerEngine.release() }
             runCatching { appContainer.aiTitleEngine.release() }
         }

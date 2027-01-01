@@ -16,6 +16,7 @@ import com.voicepad.app.model.DeviceCapabilities
 import com.voicepad.app.model.DeviceTierDetector
 import com.voicepad.app.model.ModelManager
 import com.voicepad.app.speech.AiTitleEngine
+import com.voicepad.app.speech.NeuralVadEngine
 import com.voicepad.app.speech.SpeakerDiarizerEngine
 import com.voicepad.app.speech.WhisperEngine
 import com.voicepad.app.update.AppUpdateManager
@@ -42,6 +43,7 @@ class AppContainer(context: Context) {
     val userPreferencesRepository: UserPreferencesRepository = UserPreferencesRepository(appContext)
     val modelManager: ModelManager = ModelManager(appContext, deviceCapabilities)
     val whisperEngine: WhisperEngine = WhisperEngine(appContext, deviceCapabilities)
+    val neuralVadEngine: NeuralVadEngine = NeuralVadEngine(appContext)
     val speakerDiarizerEngine: SpeakerDiarizerEngine = SpeakerDiarizerEngine(appContext, deviceCapabilities)
     val aiTitleEngine: AiTitleEngine = AiTitleEngine(appContext, deviceCapabilities)
     val recorderController: RecorderController = RecorderController.getInstance(appContext)
