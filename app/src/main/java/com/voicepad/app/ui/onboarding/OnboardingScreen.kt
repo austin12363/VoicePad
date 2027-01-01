@@ -9,7 +9,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
@@ -35,13 +34,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -51,9 +48,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.voicepad.app.ui.components.ExpressiveStepIndicator
+import com.voicepad.app.ui.components.VoicePadPredictiveBackHandler
+import com.voicepad.app.ui.components.predictiveBackSurface
+import com.voicepad.app.ui.components.rememberPredictiveBackState
 import com.voicepad.app.ui.components.rememberVoicePadHaptics
 import com.voicepad.app.ui.theme.LocalReducedMotion
-import kotlinx.coroutines.CancellationException
 
 @Composable
 fun OnboardingScreen(
@@ -67,7 +66,7 @@ fun OnboardingScreen(
     val reducedMotion = LocalReducedMotion.current
     val activity = remember(context) { context.findActivity() }
     var hasRequestedMic by rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
-    var backProgress by remember { mutableFloatStateOf(0f) }
+    val stepBackState = rememberPredictiveBackState()
 
     val refreshPermissions = remember(context, activity, viewModel) {
         {
@@ -105,17 +104,11 @@ fun OnboardingScreen(
         viewModel.refreshMicrophoneCapabilities()
     }
 
-    PredictiveBackHandler(enabled = uiState.currentStep > OnboardingViewModel.FIRST_STEP) { events ->
-        try {
-            events.collect { event ->
-                backProgress = if (reducedMotion) 0f else event.progress
-            }
-            backProgress = 0f
-            viewModel.goBack()
-        } catch (_: CancellationException) {
-            backProgress = 0f
-        }
-    }
+    VoicePadPredictiveBackHandler(
+        enabled = uiState.currentStep > OnboardingViewModel.FIRST_STEP,
+        state = stepBackState,
+        onBackCommit = viewModel::goBack,
+    )
 
     val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
@@ -127,13 +120,7 @@ fun OnboardingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .graphicsLayer {
-                    val scale = 1f - (backProgress * 0.04f)
-                    scaleX = scale
-                    scaleY = scale
-                    translationX = backProgress * 48f
-                },
+                .padding(innerPadding),
         ) {
             OnboardingHeader(
                 currentStep = uiState.currentStep,
@@ -148,7 +135,13 @@ fun OnboardingScreen(
                 targetState = uiState.currentStep,
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .predictiveBackSurface(
+                        state = stepBackState,
+                        maxShrink = 0.05f,
+                        maxShiftDp = 24.dp,
+                        maxFade = 0.14f,
+                    ),
                 transitionSpec = {
                     if (reducedMotion) {
                         fadeIn(snap()) togetherWith fadeOut(snap())

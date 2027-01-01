@@ -131,7 +131,7 @@ fun MorphingMiniRecorder(
             Modifier.sharedBounds(
                 sharedContentState = rememberSharedContentState(key = SHARED_RECORDER_SURFACE),
                 animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> boundsSpring },
+                boundsTransform = { _, _ -> if (reducedMotion) snap() else boundsSpring },
                 resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
                 clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(cornerRadius)),
             )

@@ -5,7 +5,6 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -16,6 +15,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -97,6 +97,9 @@ import com.voicepad.app.ui.components.SHARED_RECORDER_DOT
 import com.voicepad.app.ui.components.SHARED_RECORDER_SURFACE
 import com.voicepad.app.ui.components.SHARED_RECORDER_TIMER
 import com.voicepad.app.ui.components.SHARED_RECORDER_WAVEFORM
+import com.voicepad.app.ui.components.VoicePadPredictiveBackHandler
+import com.voicepad.app.ui.components.predictiveBackBlockedResistance
+import com.voicepad.app.ui.components.rememberPredictiveBackState
 import com.voicepad.app.ui.components.rememberVoicePadHaptics
 import com.voicepad.app.ui.theme.LocalReducedMotion
 import com.voicepad.app.ui.theme.VoicePadTabularStyles
@@ -174,8 +177,13 @@ fun RecorderScreen(
     }
 
     val isSessionActive = session.phase != RecorderPhase.IDLE
+    val saveGuardBackState = rememberPredictiveBackState()
 
-    BackHandler(enabled = isSaving) {}
+    VoicePadPredictiveBackHandler(
+        enabled = isSaving,
+        state = saveGuardBackState,
+        onBackCommit = { haptics.reject() },
+    )
 
     val taskLabel = if (selectedTask == UserPreferencesRepository.TASK_TRANSLATE) {
         "Translate"
@@ -194,7 +202,7 @@ fun RecorderScreen(
             Modifier.sharedBounds(
                 sharedContentState = rememberSharedContentState(key = SHARED_RECORDER_SURFACE),
                 animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = { _, _ -> boundsSpring },
+                boundsTransform = { _, _ -> if (reducedMotion) snap() else boundsSpring },
                 resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
             )
         }
@@ -208,7 +216,7 @@ fun RecorderScreen(
                 Modifier.sharedElement(
                     sharedContentState = rememberSharedContentState(key = key),
                     animatedVisibilityScope = animatedVisibilityScope,
-                    boundsTransform = { _, _ -> boundsSpring },
+                    boundsTransform = { _, _ -> if (reducedMotion) snap() else boundsSpring },
                 )
             }
         } else {
@@ -225,7 +233,11 @@ fun RecorderScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .padding(innerPadding)
+                .predictiveBackBlockedResistance(
+                    state = saveGuardBackState,
+                    maxResistanceDp = 10.dp,
+                ),
         ) {
             // Top bar: 48dp FilledTonal minimize/close + borderless tonal language popover pill
             Row(

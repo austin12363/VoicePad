@@ -29,13 +29,13 @@ data class AlignedSegmentTiming(
  */
 object WordTimingEstimator {
 
-    private const val FRAME_MS = 20L
-    private const val MARGIN_MS = 80L
+    private const val FRAME_MS = 10L
+    private const val MARGIN_MS = 50L
     private const val BASE_WORD_WEIGHT = 0.6
     private const val MINOR_PAUSE_BONUS = 1.6
     private const val MAJOR_PAUSE_BONUS = 2.8
-    private const val MIN_PAUSE_FRAMES = 8
-    private const val PAUSE_SNAP_MAX_FRACTION = 0.08
+    private const val MIN_PAUSE_FRAMES = 7
+    private const val MAX_ALIGN_GAPS = 16
 
     fun resolveTimedWords(segment: TranscriptSegment): List<TimedWord> {
         val trimmedText = segment.text.trim()
@@ -66,7 +66,7 @@ object WordTimingEstimator {
 
     /**
      * Tightens `[chunkStartMs, chunkEndMs]` to the actual voiced speech region
-     * inside [samples16k] (with an [MARGIN_MS] onset/offset guard) so highlights
+     * inside [samples16k] (with a [MARGIN_MS] onset/offset guard) so highlights
      * don't start prematurely during leading silence.
      */
     fun trimSpeechBounds(
@@ -100,9 +100,9 @@ object WordTimingEstimator {
     }
 
     /**
-     * Maps each word's cumulative syllable+pause weight through the inverse
-     * voiced-energy CDF of [samples16k] so word highlights track real speech bursts
-     * and wait naturally during mid-sentence pauses.
+     * Aligns spoken words to chunk audio using a 10ms log-compressed voiced-activity
+     * CDF and dynamic-programming silent-gap matching so highlights lock onto real
+     * speech bursts and pause cleanly over mid-sentence silences without loudness skew.
      */
     fun alignWordsWithAudio(
         segmentText: String,
@@ -157,12 +157,15 @@ object WordTimingEstimator {
         }
         val threshold = computeSpeechThreshold(frameRms)
 
-        // Cumulative voiced energy CDF: silent mid-sentence pauses contribute 0 so highlights pause over silence.
+        // Cumulative log-compressed voiced activity CDF (10ms frames, bridging 1-frame consonant dips).
         val cdf = DoubleArray(frameCount + 1)
         var totalEnergy = 0.0
         for (i in 0 until frameCount) {
-            val voicedWeight = if (frameRms[i] > threshold) {
-                (frameRms[i] - threshold).coerceAtLeast(0.002)
+            val active = frameRms[i] > threshold ||
+                (i > 0 && i < frameCount - 1 && frameRms[i - 1] > threshold && frameRms[i + 1] > threshold)
+            val voicedWeight = if (active) {
+                val ratio = (frameRms[i] / threshold.coerceAtLeast(1e-6)).coerceAtLeast(1.0)
+                0.55 + 0.45 * kotlin.math.ln(1.0 + (ratio - 1.0).coerceAtMost(8.0))
             } else {
                 0.0
             }
@@ -179,72 +182,99 @@ object WordTimingEstimator {
             )
         }
 
-        val weights = DoubleArray(tokens.size) { idx -> wordWeight(tokens[idx].text) }
-        val totalWeight = weights.sum().coerceAtLeast(1.0)
-        val boundaryEnergies = DoubleArray(tokens.size + 1)
+        // Acoustic alignment uses spoken duration weight only (pauses are already 0.0 in the CDF).
+        val spokenWeights = DoubleArray(tokens.size) { idx -> spokenWordWeight(tokens[idx].text) }
+        val totalWeight = spokenWeights.sum().coerceAtLeast(1.0)
+        val boundaryFractions = DoubleArray(tokens.size + 1)
         var cumulativeWeight = 0.0
         for (i in tokens.indices) {
-            cumulativeWeight += weights[i]
-            boundaryEnergies[i + 1] = if (i == tokens.lastIndex) {
-                totalEnergy
+            cumulativeWeight += spokenWeights[i]
+            boundaryFractions[i + 1] = if (i == tokens.lastIndex) {
+                1.0
             } else {
-                (cumulativeWeight / totalWeight) * totalEnergy
+                cumulativeWeight / totalWeight
             }
         }
 
-        val snappedGaps = arrayOfNulls<SilentGap>(tokens.size)
-        if (tokens.size > 1) {
-            for (gap in findInteriorSilentGaps(cdf, totalEnergy)) {
-                var bestBoundary = 1
-                var bestDelta = kotlin.math.abs(boundaryEnergies[1] - gap.energy)
-                for (b in 2 until tokens.size) {
-                    val delta = kotlin.math.abs(boundaryEnergies[b] - gap.energy)
-                    if (delta < bestDelta) {
-                        bestDelta = delta
-                        bestBoundary = b
-                    }
-                }
-                val prevWordEnergy = boundaryEnergies[bestBoundary] - boundaryEnergies[bestBoundary - 1]
-                val nextWordEnergy = boundaryEnergies[bestBoundary + 1] - boundaryEnergies[bestBoundary]
-                val avgAdjEnergy = (prevWordEnergy + nextWordEnergy) * 0.5
-                val maxSnapDelta = minOf(totalEnergy * PAUSE_SNAP_MAX_FRACTION, avgAdjEnergy * 0.45)
-                if (bestDelta <= maxSnapDelta) {
-                    val existing = snappedGaps[bestBoundary]
-                    if (existing == null || gap.frameCount > existing.frameCount) {
-                        snappedGaps[bestBoundary] = gap
-                    }
+        val interiorGaps = findInteriorSilentGaps(cdf, totalEnergy)
+            .let { rawGaps ->
+                if (rawGaps.size <= MAX_ALIGN_GAPS) {
+                    rawGaps
+                } else {
+                    rawGaps.sortedByDescending { it.frameCount }
+                        .take(MAX_ALIGN_GAPS)
+                        .sortedBy { it.startFrame }
                 }
             }
+
+        val snappedGaps = if (tokens.size > 1 && interiorGaps.isNotEmpty()) {
+            alignGapsToBoundaries(
+                gaps = interiorGaps,
+                tokens = tokens,
+                boundaryFractions = boundaryFractions,
+                totalEnergy = totalEnergy,
+            )
+        } else {
+            arrayOfNulls(tokens.size)
         }
 
-        var prevEndMs = trimmedStart
+        // Partition words into speech bursts bounded by matched silent gaps and align each burst locally.
         val timings = ArrayList<WordTiming>(tokens.size)
+        var burstWordStart = 0
+        var burstStartFrame = 0
+        var prevEndMs = trimmedStart
 
-        for (i in tokens.indices) {
-            val wordStart = if (i == 0) {
+        while (burstWordStart < tokens.size) {
+            var burstWordEnd = burstWordStart
+            while (burstWordEnd < tokens.lastIndex && snappedGaps[burstWordEnd + 1] == null) {
+                burstWordEnd++
+            }
+            val nextGap = if (burstWordEnd < tokens.lastIndex) snappedGaps[burstWordEnd + 1] else null
+            val burstEndFrame = nextGap?.startFrame ?: frameCount
+
+            val burstStartMs = if (burstWordStart == 0) {
                 trimmedStart
             } else {
-                val startGap = snappedGaps[i]
-                if (startGap != null) {
-                    (trimmedStart + startGap.endFrame * FRAME_MS).coerceIn(prevEndMs, trimmedEnd)
-                } else {
-                    val startFramePos = interpolateCdfStartFrame(cdf, boundaryEnergies[i])
-                    (trimmedStart + (startFramePos * FRAME_MS).toLong()).coerceIn(prevEndMs, trimmedEnd)
-                }
+                (trimmedStart + burstStartFrame * FRAME_MS).coerceIn(prevEndMs, trimmedEnd)
             }
-            val wordEnd = if (i == tokens.lastIndex) {
+            val burstEndMs = if (burstWordEnd == tokens.lastIndex) {
                 trimmedEnd
             } else {
-                val endGap = snappedGaps[i + 1]
-                if (endGap != null) {
-                    (trimmedStart + endGap.startFrame * FRAME_MS).coerceIn(wordStart, trimmedEnd)
-                } else {
-                    val endFramePos = interpolateCdfEndFrame(cdf, boundaryEnergies[i + 1])
-                    (trimmedStart + (endFramePos * FRAME_MS).toLong()).coerceIn(wordStart, trimmedEnd)
-                }
+                (trimmedStart + burstEndFrame * FRAME_MS).coerceIn(burstStartMs, trimmedEnd)
             }
-            prevEndMs = wordEnd
-            timings += WordTiming(startMs = wordStart, endMs = wordEnd)
+
+            val burstStartEnergy = cdf[burstStartFrame.coerceIn(0, frameCount)]
+            val burstEndEnergy = cdf[burstEndFrame.coerceIn(0, frameCount)]
+            val burstEnergySpan = burstEndEnergy - burstStartEnergy
+
+            var burstSpokenWeight = 0.0
+            for (w in burstWordStart..burstWordEnd) {
+                burstSpokenWeight += spokenWeights[w]
+            }
+            burstSpokenWeight = burstSpokenWeight.coerceAtLeast(1.0)
+
+            var localWordStartMs = burstStartMs
+            var localCumWeight = 0.0
+            for (w in burstWordStart..burstWordEnd) {
+                val wordStart = if (w == burstWordStart) burstStartMs else localWordStartMs
+                localCumWeight += spokenWeights[w]
+                val wordEnd = if (w == burstWordEnd) {
+                    burstEndMs
+                } else if (burstEnergySpan > 1e-6) {
+                    val targetEnergy = burstStartEnergy + (localCumWeight / burstSpokenWeight) * burstEnergySpan
+                    val endFramePos = interpolateCdfEndFrame(cdf, targetEnergy, burstStartFrame, burstEndFrame)
+                    (trimmedStart + (endFramePos * FRAME_MS).toLong()).coerceIn(wordStart, burstEndMs)
+                } else {
+                    val frac = localCumWeight / burstSpokenWeight
+                    (burstStartMs + ((burstEndMs - burstStartMs) * frac).toLong()).coerceIn(wordStart, burstEndMs)
+                }
+                timings += WordTiming(startMs = wordStart, endMs = wordEnd)
+                localWordStartMs = wordEnd
+                prevEndMs = wordEnd
+            }
+
+            burstWordStart = burstWordEnd + 1
+            burstStartFrame = nextGap?.endFrame ?: frameCount
         }
 
         return AlignedSegmentTiming(
@@ -331,31 +361,91 @@ object WordTimingEstimator {
         return high.coerceIn(0, words.lastIndex)
     }
 
-    private fun interpolateCdfStartFrame(cdf: DoubleArray, targetEnergy: Double): Double {
-        val lastIdx = cdf.lastIndex
-        if (targetEnergy <= 0.0) {
-            var k = 0
-            while (k < lastIdx && cdf[k] <= 1e-9) {
-                k++
+    private fun alignGapsToBoundaries(
+        gaps: List<SilentGap>,
+        tokens: List<RawToken>,
+        boundaryFractions: DoubleArray,
+        totalEnergy: Double,
+    ): Array<SilentGap?> {
+        val gCount = gaps.size
+        val bCount = tokens.size - 1
+        val result = arrayOfNulls<SilentGap>(tokens.size)
+        if (gCount == 0 || bCount <= 0 || totalEnergy <= 1e-9) return result
+
+        val inf = 1e9
+        val dp = Array(gCount + 1) { DoubleArray(bCount + 1) { inf } }
+        // prevBoundary[i][b] >= 0 means gap (i - 1) was matched to boundary b, coming from prevBoundary[i][b].
+        // prevBoundary[i][b] == -1 means gap (i - 1) was skipped at state b.
+        val prevBoundary = Array(gCount + 1) { IntArray(bCount + 1) { -1 } }
+        dp[0][0] = 0.0
+
+        for (i in 1..gCount) {
+            val gap = gaps[i - 1]
+            val gapFrac = (gap.energy / totalEnergy).coerceIn(0.0, 1.0)
+            val gapMs = (gap.frameCount * FRAME_MS).toDouble()
+            val skipCost = 0.08 + 0.16 * (gapMs / 400.0).coerceAtMost(1.0)
+
+            // Option 1: skip this gap.
+            for (b in 0..bCount) {
+                if (dp[i - 1][b] < inf) {
+                    dp[i][b] = dp[i - 1][b] + skipCost
+                    prevBoundary[i][b] = -1
+                }
             }
-            return k.coerceAtLeast(0).toDouble()
-        }
-        if (targetEnergy >= cdf[lastIdx]) return lastIdx.toDouble()
-        for (k in lastIdx - 1 downTo 0) {
-            if (cdf[k] <= targetEnergy + 1e-9 && cdf[k + 1] > cdf[k]) {
-                val delta = (cdf[k + 1] - cdf[k]).coerceAtLeast(1e-9)
-                val frac = ((targetEnergy - cdf[k]) / delta).coerceIn(0.0, 1.0)
-                return k + frac
+
+            // Option 2: match this gap to boundary b (> previous matched boundary).
+            var bestPrevCost = dp[i - 1][0]
+            var bestPrevB = 0
+            for (b in 1..bCount) {
+                val fracDiff = kotlin.math.abs(boundaryFractions[b] - gapFrac)
+                if (fracDiff <= 0.35 && bestPrevCost < inf) {
+                    val affinity = pauseAffinity(tokens[b - 1].text)
+                    val punctReward = affinity * (0.10 + 0.06 * (gapMs / 400.0).coerceAtMost(1.0))
+                    val matchCost = (fracDiff * 1.4) - punctReward
+                    val candidate = bestPrevCost + matchCost
+                    if (candidate < dp[i][b]) {
+                        dp[i][b] = candidate
+                        prevBoundary[i][b] = bestPrevB
+                    }
+                }
+                if (dp[i - 1][b] < bestPrevCost) {
+                    bestPrevCost = dp[i - 1][b]
+                    bestPrevB = b
+                }
             }
         }
-        return 0.0
+
+        var bestEndB = 0
+        var bestEndCost = dp[gCount][0]
+        for (b in 1..bCount) {
+            if (dp[gCount][b] < bestEndCost) {
+                bestEndCost = dp[gCount][b]
+                bestEndB = b
+            }
+        }
+
+        var currB = bestEndB
+        for (i in gCount downTo 1) {
+            val prevB = prevBoundary[i][currB]
+            if (prevB >= 0 && currB in 1..bCount) {
+                result[currB] = gaps[i - 1]
+                currB = prevB
+            }
+        }
+        return result
     }
 
-    private fun interpolateCdfEndFrame(cdf: DoubleArray, targetEnergy: Double): Double {
-        if (targetEnergy <= 0.0) return 0.0
-        val lastIdx = cdf.lastIndex
-        if (targetEnergy >= cdf[lastIdx]) return lastIdx.toDouble()
-        for (i in 1..lastIdx) {
+    private fun interpolateCdfEndFrame(
+        cdf: DoubleArray,
+        targetEnergy: Double,
+        startFrame: Int = 0,
+        endFrame: Int = cdf.lastIndex,
+    ): Double {
+        val safeStart = startFrame.coerceIn(0, cdf.lastIndex)
+        val safeEnd = endFrame.coerceIn(safeStart, cdf.lastIndex)
+        if (targetEnergy <= cdf[safeStart]) return safeStart.toDouble()
+        if (targetEnergy >= cdf[safeEnd]) return safeEnd.toDouble()
+        for (i in (safeStart + 1)..safeEnd) {
             if (cdf[i] >= targetEnergy) {
                 val prev = cdf[i - 1]
                 val delta = (cdf[i] - prev).coerceAtLeast(1e-9)
@@ -363,7 +453,7 @@ object WordTimingEstimator {
                 return (i - 1) + frac
             }
         }
-        return lastIdx.toDouble()
+        return safeEnd.toDouble()
     }
 
     private fun computeFrameRms(samples: FloatArray, frameSamples: Int, frameCount: Int): DoubleArray =
@@ -377,7 +467,7 @@ object WordTimingEstimator {
         val sorted = frameRms.copyOf().apply { sort() }
         val p15 = sorted[((sorted.size - 1) * 15) / 100]
         val p90 = sorted[((sorted.size - 1) * 90) / 100]
-        return maxOf(0.012, p15 * 1.8, p90 * 0.16)
+        return maxOf(0.010, p15 * 2.0, p90 * 0.07)
     }
 
     private fun computeRms(samples: FloatArray, start: Int, end: Int): Double {
@@ -411,10 +501,31 @@ object WordTimingEstimator {
         return result
     }
 
-    private fun wordWeight(token: String): Double {
+    private fun spokenWordWeight(token: String): Double {
         val letters = token.filter { it.isLetterOrDigit() }
         val spokenChars = letters.length.coerceAtLeast(1)
         val syllableGroups = countSyllableGroups(letters).coerceAtLeast(1)
+        // Blend syllable groups (great for Tagalog/Taglish & English) with character count.
+        return (syllableGroups * 1.65) + (spokenChars * 0.42) + BASE_WORD_WEIGHT
+    }
+
+    private fun pauseAffinity(token: String): Double {
+        val trailing = token.lastOrNull()
+        return when (trailing) {
+            '.', '?', '!', '…' -> 1.0
+            ',', ';', ':' -> 0.65
+            ')', '"', '\'' -> {
+                when (token.dropLast(1).lastOrNull()) {
+                    '.', '?', '!', '…' -> 1.0
+                    ',', ';', ':' -> 0.65
+                    else -> 0.0
+                }
+            }
+            else -> 0.0
+        }
+    }
+
+    private fun wordWeight(token: String): Double {
         val trailing = token.lastOrNull()
         val pauseBonus = when (trailing) {
             '.', '?', '!', '…' -> MAJOR_PAUSE_BONUS
@@ -429,8 +540,7 @@ object WordTimingEstimator {
             }
             else -> 0.0
         }
-        // Blend syllable groups (great for Tagalog/Taglish & English) with character count.
-        return (syllableGroups * 1.65) + (spokenChars * 0.42) + BASE_WORD_WEIGHT + pauseBonus
+        return spokenWordWeight(token) + pauseBonus
     }
 
     private fun countSyllableGroups(word: String): Int {

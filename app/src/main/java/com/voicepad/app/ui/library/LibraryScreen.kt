@@ -7,7 +7,6 @@ import android.net.Uri
 import android.provider.Settings
 import android.text.format.DateFormat
 import android.widget.Toast
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -95,7 +94,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -107,7 +105,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -137,7 +134,10 @@ import com.voicepad.app.ui.components.GroupPickerBottomSheet
 import com.voicepad.app.ui.components.LanguageSelectorBottomSheet
 import com.voicepad.app.ui.components.MorphingMiniRecorder
 import com.voicepad.app.ui.components.TranscriptionStatusBadge
+import com.voicepad.app.ui.components.VoicePadPredictiveBackHandler
 import com.voicepad.app.ui.components.groupColorFor
+import com.voicepad.app.ui.components.predictiveBackDismissBar
+import com.voicepad.app.ui.components.rememberPredictiveBackState
 import com.voicepad.app.ui.components.rememberVoicePadHaptics
 import com.voicepad.app.ui.theme.LocalIsDarkTheme
 import com.voicepad.app.ui.theme.LocalReducedMotion
@@ -151,7 +151,6 @@ import com.voicepad.app.util.formatFileSize
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 @Composable
@@ -168,6 +167,7 @@ fun LibraryScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptics = rememberVoicePadHaptics()
     val reducedMotion = LocalReducedMotion.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
@@ -207,7 +207,7 @@ fun LibraryScreen(
     var showCreateGroupDialog by remember { mutableStateOf(false) }
     var editingGroup by remember { mutableStateOf<RecordingGroupEntity?>(null) }
     var showLanguageSheet by remember { mutableStateOf(false) }
-    var backProgress by remember { mutableFloatStateOf(0f) }
+    val modeBackState = rememberPredictiveBackState()
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -260,20 +260,19 @@ fun LibraryScreen(
         LibraryViewModel.groupRecordingsByDate(recordings)
     }
 
-    PredictiveBackHandler(enabled = isSelectionMode || isSearchActive) { progress ->
-        try {
-            progress.collect { backEvent ->
-                backProgress = if (reducedMotion) 0f else backEvent.progress
-            }
-            backProgress = 0f
+    VoicePadPredictiveBackHandler(
+        enabled = isSelectionMode || isSearchActive,
+        state = modeBackState,
+        onBackCommit = {
             when {
                 isSelectionMode -> viewModel.clearSelection()
-                isSearchActive -> viewModel.toggleSearch()
+                isSearchActive -> {
+                    keyboardController?.hide()
+                    viewModel.toggleSearch()
+                }
             }
-        } catch (_: CancellationException) {
-            backProgress = 0f
-        }
-    }
+        },
+    )
 
     val handleStartInstantRecord = {
         if (hasMicPermission) {
@@ -323,19 +322,18 @@ fun LibraryScreen(
                 } else {
                     it
                 }
-            }
-            .graphicsLayer {
-                if (backProgress > 0f) {
-                    val scale = 1f - (backProgress * 0.03f)
-                    scaleX = scale
-                    scaleY = scale
-                }
             },
         containerColor = MaterialTheme.colorScheme.surface,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             if (isSelectionMode || isSearchActive) {
                 TopAppBar(
+                    modifier = Modifier.predictiveBackDismissBar(
+                        state = modeBackState,
+                        maxShrink = 0.03f,
+                        maxShiftDp = 16.dp,
+                        maxFade = 0.35f,
+                    ),
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = if (isSelectionMode) {
                             MaterialTheme.colorScheme.surfaceContainerHigh
@@ -730,6 +728,13 @@ fun LibraryScreen(
                             haptics.reject()
                             pendingDeleteIds = selectedIds.toSet()
                         },
+                        modifier = Modifier.predictiveBackDismissBar(
+                            state = modeBackState,
+                            maxShrink = 0.06f,
+                            maxShiftDp = 12.dp,
+                            slideDownDp = 28.dp,
+                            maxFade = 0.45f,
+                        ),
                     )
                 } else {
                     MorphingMiniRecorder(
@@ -1341,10 +1346,12 @@ private fun SelectionFloatingToolbar(
     onGroup: () -> Unit,
     onShare: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val canRename = selectedCount == 1
     HorizontalFloatingToolbar(
         expanded = true,
+        modifier = modifier,
         colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
         content = {
             IconButton(

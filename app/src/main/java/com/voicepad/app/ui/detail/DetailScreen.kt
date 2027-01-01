@@ -125,6 +125,10 @@ import com.voicepad.app.ui.components.LanguageBadge
 import com.voicepad.app.ui.components.LanguageSelectorBottomSheet
 import com.voicepad.app.ui.components.MiniWaveformPreview
 import com.voicepad.app.ui.components.TranscriptionStatusBadge
+import com.voicepad.app.ui.components.VoicePadPredictiveBackHandler
+import com.voicepad.app.ui.components.predictiveBackDismissBar
+import com.voicepad.app.ui.components.predictiveBackSurface
+import com.voicepad.app.ui.components.rememberPredictiveBackState
 import com.voicepad.app.ui.components.rememberVoicePadHaptics
 import com.voicepad.app.ui.theme.LocalIsDarkTheme
 import com.voicepad.app.ui.theme.LocalReducedMotion
@@ -153,11 +157,34 @@ fun DetailScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showDeleteDialog by remember { mutableStateOf(false) }
+    var showDiscardEditsDialog by remember { mutableStateOf(false) }
     var showLanguageSheet by remember { mutableStateOf(false) }
     var showGroupSheet by remember { mutableStateOf(false) }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
     var pendingRenameSpeaker by remember { mutableStateOf<String?>(null) }
     var pendingRetranscribe by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val editBackState = rememberPredictiveBackState()
+
+    val isEditingAny = uiState.isEditingTitle || uiState.isEditingTranscript
+    val handleExitEditing: () -> Unit = {
+        when {
+            uiState.isEditingTitle -> viewModel.cancelEditingTitle()
+            uiState.isEditingTranscript -> {
+                if (uiState.hasUnsavedTranscriptChanges) {
+                    haptics.reject()
+                    showDiscardEditsDialog = true
+                } else {
+                    viewModel.cancelEditingTranscript()
+                }
+            }
+        }
+    }
+
+    VoicePadPredictiveBackHandler(
+        enabled = isEditingAny,
+        state = editBackState,
+        onBackCommit = handleExitEditing,
+    )
 
     val latestRecording by rememberUpdatedState(uiState.recording)
     val latestSegments by rememberUpdatedState(uiState.segments)
@@ -199,7 +226,7 @@ fun DetailScreen(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = MaterialTheme.colorScheme.surface,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             TopAppBar(
@@ -216,13 +243,21 @@ fun DetailScreen(
                     IconButton(
                         onClick = {
                             haptics.tap()
-                            onNavigateBack()
+                            if (isEditingAny) {
+                                handleExitEditing()
+                            } else {
+                                onNavigateBack()
+                            }
                         },
                         modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
+                            imageVector = if (isEditingAny) {
+                                Icons.Rounded.Close
+                            } else {
+                                Icons.AutoMirrored.Rounded.ArrowBack
+                            },
+                            contentDescription = if (isEditingAny) "Cancel editing" else "Back",
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
@@ -268,7 +303,7 @@ fun DetailScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
+                    containerColor = MaterialTheme.colorScheme.surface,
                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
                     titleContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -342,6 +377,15 @@ fun DetailScreen(
                                     onStartEditing = viewModel::startEditingTitle,
                                     onCommit = viewModel::commitTitle,
                                     onCancel = viewModel::cancelEditingTitle,
+                                    modifier = if (uiState.isEditingTitle) {
+                                        Modifier.predictiveBackDismissBar(
+                                            state = editBackState,
+                                            maxShiftDp = 14.dp,
+                                            maxFade = 0.25f,
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
                                 )
 
                                 Spacer(modifier = Modifier.height(10.dp))
@@ -488,7 +532,17 @@ fun DetailScreen(
                                                 editedTexts = uiState.editedSegmentTexts,
                                                 onTextChange = viewModel::updateEditedSegmentText,
                                                 onSave = viewModel::saveEditedTranscript,
-                                                onCancel = viewModel::cancelEditingTranscript,
+                                                onCancel = handleExitEditing,
+                                                modifier = if (!uiState.isEditingTitle) {
+                                                    Modifier.predictiveBackSurface(
+                                                        state = editBackState,
+                                                        maxShrink = 0.04f,
+                                                        maxShiftDp = 16.dp,
+                                                        maxFade = 0.14f,
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                },
                                             )
                                         } else {
                                             TranscriptReaderSection(
@@ -519,8 +573,8 @@ fun DetailScreen(
                                 Brush.verticalGradient(
                                     colors = listOf(
                                         Color.Transparent,
-                                        MaterialTheme.colorScheme.background.copy(alpha = 0.92f),
-                                        MaterialTheme.colorScheme.background,
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                                        MaterialTheme.colorScheme.surface,
                                     ),
                                 ),
                             ),
@@ -587,6 +641,47 @@ fun DetailScreen(
                 )
             }
         }
+    }
+
+    if (showDiscardEditsDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardEditsDialog = false },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            tonalElevation = 0.dp,
+            title = {
+                Text(
+                    text = "Discard transcript edits?",
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+            },
+            text = {
+                Text(
+                    text = "Your unsaved transcript changes will be discarded.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        haptics.reject()
+                        showDiscardEditsDialog = false
+                        viewModel.cancelEditingTranscript()
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error,
+                    ),
+                ) {
+                    Text(text = "Discard")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDiscardEditsDialog = false }) {
+                    Text(text = "Keep editing")
+                }
+            },
+        )
     }
 
     if (showDeleteDialog && recording != null) {
@@ -731,6 +826,7 @@ private fun TitleSection(
     onStartEditing: () -> Unit,
     onCommit: (String) -> Unit,
     onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     if (isEditing) {
         var fieldValue by remember(title) {
@@ -748,7 +844,7 @@ private fun TitleSection(
         }
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -1538,10 +1634,11 @@ private fun TranscriptEditorSection(
     onTextChange: (Int, String) -> Unit,
     onSave: () -> Unit,
     onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val haptics = rememberVoicePadHaptics()
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         Row(

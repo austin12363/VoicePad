@@ -132,4 +132,66 @@ class WordTimingEstimatorTest {
         assertEquals(0L, fallback[0].startMs)
         assertEquals(2_000L, fallback[1].endMs)
     }
+
+    @Test
+    fun alignWordsWithAudioSnapsPunctuationPauseDespiteRateChange() {
+        val sampleRate = 16_000
+        // Fast burst 1 (0.2s..0.9s), 0.5s silence, slower burst 2 (1.4s..3.2s).
+        val samples = FloatArray(sampleRate * 4)
+        for (i in (sampleRate * 0.2).toInt() until (sampleRate * 0.9).toInt()) {
+            samples[i] = (0.30 * sin(2.0 * PI * 260.0 * i / sampleRate)).toFloat()
+        }
+        for (i in (sampleRate * 1.4).toInt() until (sampleRate * 3.2).toInt()) {
+            samples[i] = (0.30 * sin(2.0 * PI * 310.0 * i / sampleRate)).toFloat()
+        }
+
+        val aligned = WordTimingEstimator.alignWordsWithAudio(
+            segmentText = "fast one. slow second third",
+            samples16k = samples,
+            chunkStartMs = 0L,
+            chunkEndMs = 4_000L,
+            sampleRate = sampleRate,
+        )
+        assertEquals(5, aligned.wordTimings.size)
+        // "one." must end near the 0.9s silence boundary rather than spilling into burst 2.
+        assertTrue(
+            "Expected 'one.' to end near 900ms, got ${aligned.wordTimings[1].endMs}",
+            aligned.wordTimings[1].endMs in 850L..960L,
+        )
+        // "slow" must start at the 1.4s burst 2 onset.
+        assertTrue(
+            "Expected 'slow' to start near 1400ms, got ${aligned.wordTimings[2].startMs}",
+            aligned.wordTimings[2].startMs in 1_340L..1_460L,
+        )
+    }
+
+    @Test
+    fun alignWordsWithAudioResistsLoudnessSpikesAcrossWords() {
+        val sampleRate = 16_000
+        // Burst 1 very loud (0.85) 0.2..1.2s, silence 1.2..1.5s, Burst 2 soft (0.12) 1.5..2.5s.
+        val samples = FloatArray(sampleRate * 3)
+        for (i in (sampleRate * 0.2).toInt() until (sampleRate * 1.2).toInt()) {
+            samples[i] = (0.85 * sin(2.0 * PI * 240.0 * i / sampleRate)).toFloat()
+        }
+        for (i in (sampleRate * 1.5).toInt() until (sampleRate * 2.5).toInt()) {
+            samples[i] = (0.12 * sin(2.0 * PI * 300.0 * i / sampleRate)).toFloat()
+        }
+
+        val aligned = WordTimingEstimator.alignWordsWithAudio(
+            segmentText = "loud soft",
+            samples16k = samples,
+            chunkStartMs = 0L,
+            chunkEndMs = 3_000L,
+            sampleRate = sampleRate,
+        )
+        assertEquals(2, aligned.wordTimings.size)
+        assertTrue(
+            "Expected 'loud' to end near 1200ms, got ${aligned.wordTimings[0].endMs}",
+            aligned.wordTimings[0].endMs in 1_140L..1_260L,
+        )
+        assertTrue(
+            "Expected 'soft' to start near 1500ms, got ${aligned.wordTimings[1].startMs}",
+            aligned.wordTimings[1].startMs in 1_440L..1_560L,
+        )
+    }
 }

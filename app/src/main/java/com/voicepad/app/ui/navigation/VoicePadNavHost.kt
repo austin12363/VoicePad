@@ -1,10 +1,13 @@
 package com.voicepad.app.ui.navigation
 
 import android.net.Uri
+import androidx.activity.BackEventCompat
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -19,7 +22,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.platform.LocalContext
+import com.voicepad.app.ui.components.PredictiveBackPhysics
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
@@ -69,6 +74,7 @@ object Routes {
 }
 
 private const val TRANSITION_DURATION_MS = 280
+private const val PREDICTIVE_BACK_DURATION_MS = 300
 
 @Composable
 private fun sharedSettingsViewModel(
@@ -107,6 +113,11 @@ fun VoicePadNavHost(
     val navController = rememberNavController()
     val appContext = LocalContext.current.applicationContext
     val reducedMotion = LocalReducedMotion.current
+    val safePopBack: () -> Unit = {
+        if (navController.previousBackStackEntry != null) {
+            navController.popBackStack()
+        }
+    }
 
     LaunchedEffect(appContainer.audioImportCoordinator, startDestination) {
         if (startDestination == Routes.ONBOARDING) return@LaunchedEffect
@@ -220,6 +231,71 @@ fun VoicePadNavHost(
                         }
                     }
                 },
+                predictivePopEnterTransition = { swipeEdge ->
+                    when {
+                        reducedMotion -> {
+                            fadeIn(animationSpec = tween(150, easing = LinearEasing))
+                        }
+                        initialState.destination.route == Routes.RECORDER -> {
+                            fadeIn(
+                                animationSpec = tween(PREDICTIVE_BACK_DURATION_MS, easing = LinearEasing),
+                                initialAlpha = 0.80f,
+                            )
+                        }
+                        else -> {
+                            val isRightEdge = swipeEdge == BackEventCompat.EDGE_RIGHT
+                            scaleIn(
+                                animationSpec = tween(PREDICTIVE_BACK_DURATION_MS, easing = LinearEasing),
+                                initialScale = 0.94f,
+                            ) + slideInHorizontally(
+                                animationSpec = tween(PREDICTIVE_BACK_DURATION_MS, easing = LinearEasing),
+                                initialOffsetX = { w -> if (isRightEdge) w / 14 else -(w / 14) },
+                            ) + fadeIn(
+                                animationSpec = tween(PREDICTIVE_BACK_DURATION_MS, easing = LinearEasing),
+                                initialAlpha = 0.65f,
+                            )
+                        }
+                    }
+                },
+                predictivePopExitTransition = { swipeEdge ->
+                    when {
+                        reducedMotion -> {
+                            fadeOut(animationSpec = tween(150, easing = LinearEasing))
+                        }
+                        initialState.destination.route == Routes.RECORDER -> {
+                            val isRightEdge = swipeEdge == BackEventCompat.EDGE_RIGHT
+                            scaleOut(
+                                animationSpec = tween(PREDICTIVE_BACK_DURATION_MS, easing = LinearEasing),
+                                targetScale = 0.92f,
+                                transformOrigin = TransformOrigin(if (isRightEdge) 0.25f else 0.75f, 0.80f),
+                            ) + fadeOut(
+                                animationSpec = tween(
+                                    PREDICTIVE_BACK_DURATION_MS,
+                                    easing = CubicBezierEasing(0.6f, 0f, 1f, 1f),
+                                ),
+                            )
+                        }
+                        else -> {
+                            val isRightEdge = swipeEdge == BackEventCompat.EDGE_RIGHT
+                            scaleOut(
+                                animationSpec = tween(PREDICTIVE_BACK_DURATION_MS, easing = LinearEasing),
+                                targetScale = 0.90f,
+                                transformOrigin = TransformOrigin(
+                                    PredictiveBackPhysics.oppositePivotX(swipeEdge),
+                                    0.5f,
+                                ),
+                            ) + slideOutHorizontally(
+                                animationSpec = tween(PREDICTIVE_BACK_DURATION_MS, easing = LinearEasing),
+                                targetOffsetX = { w -> if (isRightEdge) -(w / 10) else (w / 10) },
+                            ) + fadeOut(
+                                animationSpec = tween(
+                                    PREDICTIVE_BACK_DURATION_MS,
+                                    easing = CubicBezierEasing(0.65f, 0f, 1f, 1f),
+                                ),
+                            )
+                        }
+                    }
+                },
             ) {
                 composable(route = Routes.ONBOARDING) {
                     val viewModel: OnboardingViewModel = viewModel(
@@ -285,9 +361,7 @@ fun VoicePadNavHost(
                     )
                     RecorderScreen(
                         viewModel = viewModel,
-                        onMinimizeOrBack = {
-                            navController.popBackStack()
-                        },
+                        onMinimizeOrBack = safePopBack,
                         onSaved = { recordingId ->
                             navController.navigate(Routes.detail(recordingId)) {
                                 popUpTo(Routes.RECORDER) { inclusive = true }
@@ -321,9 +395,7 @@ fun VoicePadNavHost(
                     )
                     DetailScreen(
                         viewModel = viewModel,
-                        onNavigateBack = {
-                            navController.popBackStack()
-                        },
+                        onNavigateBack = safePopBack,
                     )
                 }
 
@@ -335,7 +407,7 @@ fun VoicePadNavHost(
                         val viewModel = sharedSettingsViewModel(navController, entry, appContainer)
                         SettingsHubScreen(
                             viewModel = viewModel,
-                            onNavigateBack = { navController.popBackStack() },
+                            onNavigateBack = safePopBack,
                             onOpenAppearance = { navController.navigate(Routes.SETTINGS_APPEARANCE) },
                             onOpenRecording = { navController.navigate(Routes.SETTINGS_RECORDING) },
                             onOpenGroups = { navController.navigate(Routes.SETTINGS_GROUPS) },
@@ -349,7 +421,7 @@ fun VoicePadNavHost(
                         val viewModel = sharedSettingsViewModel(navController, entry, appContainer)
                         AppearanceSettingsScreen(
                             viewModel = viewModel,
-                            onNavigateBack = { navController.popBackStack() },
+                            onNavigateBack = safePopBack,
                         )
                     }
 
@@ -357,7 +429,7 @@ fun VoicePadNavHost(
                         val viewModel = sharedSettingsViewModel(navController, entry, appContainer)
                         RecordingSettingsScreen(
                             viewModel = viewModel,
-                            onNavigateBack = { navController.popBackStack() },
+                            onNavigateBack = safePopBack,
                         )
                     }
 
@@ -365,7 +437,7 @@ fun VoicePadNavHost(
                         val viewModel = sharedSettingsViewModel(navController, entry, appContainer)
                         SpeechModelsSettingsScreen(
                             viewModel = viewModel,
-                            onNavigateBack = { navController.popBackStack() },
+                            onNavigateBack = safePopBack,
                         )
                     }
 
@@ -373,7 +445,7 @@ fun VoicePadNavHost(
                         val viewModel = sharedSettingsViewModel(navController, entry, appContainer)
                         AiVoiceSettingsScreen(
                             viewModel = viewModel,
-                            onNavigateBack = { navController.popBackStack() },
+                            onNavigateBack = safePopBack,
                         )
                     }
 
@@ -381,7 +453,7 @@ fun VoicePadNavHost(
                         val viewModel = sharedSettingsViewModel(navController, entry, appContainer)
                         GroupsSettingsScreen(
                             viewModel = viewModel,
-                            onNavigateBack = { navController.popBackStack() },
+                            onNavigateBack = safePopBack,
                         )
                     }
 
@@ -389,7 +461,7 @@ fun VoicePadNavHost(
                         val viewModel = sharedSettingsViewModel(navController, entry, appContainer)
                         UpdatesAboutSettingsScreen(
                             viewModel = viewModel,
-                            onNavigateBack = { navController.popBackStack() },
+                            onNavigateBack = safePopBack,
                         )
                     }
                 }

@@ -31,7 +31,15 @@ data class DetailUiState(
     val isEditingTranscript: Boolean = false,
     val editedSegmentTexts: List<String> = emptyList(),
     val snackbarMessage: String? = null,
-)
+) {
+    val hasUnsavedTranscriptChanges: Boolean
+        get() = isEditingTranscript && (
+            editedSegmentTexts.size != segments.size ||
+                editedSegmentTexts.indices.any { idx ->
+                    editedSegmentTexts[idx].trim() != segments[idx].text.trim()
+                }
+            )
+}
 
 class DetailViewModel(
     private val recordingId: String,
