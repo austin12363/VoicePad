@@ -104,6 +104,7 @@ class MainActivity : ComponentActivity() {
                 themeMode = loadedPrefs?.themeMode ?: ThemeMode.SYSTEM,
                 useDynamicColor = loadedPrefs?.useDynamicColor ?: true,
                 useAmoledDark = loadedPrefs?.useAmoledDark ?: false,
+                reduceTransparency = loadedPrefs?.reduceTransparency ?: false,
             ) {
                 val surfaceColor = MaterialTheme.colorScheme.surface
                 SideEffect {

@@ -15,6 +15,7 @@ data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val useDynamicColor: Boolean = true,
     val useAmoledDark: Boolean = false,
+    val reduceTransparency: Boolean = false,
     val audioCodec: AudioCodec = AudioCodec.OPUS,
     val audioBitrateKbps: Int = AudioCodec.OPUS.defaultBitrateKbps,
     val audioEncodingOptions: AudioEncodingOptions = AudioEncodingOptions(),

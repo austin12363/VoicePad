@@ -17,19 +17,24 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +53,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.voicepad.app.ui.components.ExpressiveStepIndicator
+import com.voicepad.app.ui.components.LiquidGlassBackdropContainer
+import com.voicepad.app.ui.components.LiquidGlassCapsuleBar
+import com.voicepad.app.ui.components.LiquidGlassIconButton
+import com.voicepad.app.ui.components.LiquidGlassScrollEdge
 import com.voicepad.app.ui.components.VoicePadPredictiveBackHandler
 import com.voicepad.app.ui.components.predictiveBackSurface
 import com.voicepad.app.ui.components.rememberPredictiveBackState
@@ -112,16 +121,110 @@ fun OnboardingScreen(
 
     val spatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
     val effectsSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
-    Scaffold(
+    LiquidGlassBackdropContainer(
         modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.surface,
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
+        content = {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .padding(top = statusBarTop + 68.dp),
+            ) {
+                AnimatedContent(
+                    targetState = uiState.currentStep,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .predictiveBackSurface(
+                            state = stepBackState,
+                            maxShrink = 0.05f,
+                            maxShiftDp = 24.dp,
+                            maxFade = 0.14f,
+                        ),
+                    transitionSpec = {
+                        if (reducedMotion) {
+                            fadeIn(snap()) togetherWith fadeOut(snap())
+                        } else {
+                            val forward = uiState.movingForward
+                            val enterOffset: (Int) -> Int = { width -> if (forward) width / 4 else -width / 4 }
+                            val exitOffset: (Int) -> Int = { width -> if (forward) -width / 5 else width / 5 }
+                            (slideInHorizontally(spatialSpec, enterOffset) + fadeIn(effectsSpec)) togetherWith
+                                (slideOutHorizontally(spatialSpec, exitOffset) + fadeOut(effectsSpec))
+                        }
+                    },
+                    label = "onboarding_step_transition",
+                ) { step ->
+                    when (step) {
+                        OnboardingViewModel.STEP_WELCOME -> WelcomeStep(
+                            onGetStarted = viewModel::goNext,
+                        )
+
+                        OnboardingViewModel.STEP_PERMISSIONS -> PermissionsAndHardwareStep(
+                            isMicGranted = uiState.isMicGranted,
+                            isNotificationGranted = uiState.isNotificationGranted,
+                            micPermanentlyDenied = uiState.micPermanentlyDenied,
+                            deviceCapabilities = uiState.deviceCapabilities,
+                            microphoneCapabilities = uiState.microphoneCapabilities,
+                            stereoEnabled = uiState.stereoEnabled,
+                            onMicPermissionResult = {
+                                hasRequestedMic = true
+                                refreshPermissions()
+                                viewModel.refreshMicrophoneCapabilities()
+                            },
+                            onNotificationPermissionResult = {
+                                refreshPermissions()
+                            },
+                            onMicRequested = { hasRequestedMic = true },
+                            onOpenAppSettings = { context.openAppSettings() },
+                            onRefreshMics = viewModel::refreshMicrophoneCapabilities,
+                            onToggleStereo = viewModel::setStereoEnabled,
+                            onContinue = viewModel::goNext,
+                        )
+
+                        OnboardingViewModel.STEP_MODEL_LANGUAGE -> SpeechEngineAndLanguageStep(
+                            selectedModelVariant = uiState.selectedModelVariant,
+                            deviceCapabilities = uiState.deviceCapabilities,
+                            selectedLanguage = uiState.defaultLanguage,
+                            selectedTask = uiState.defaultTask,
+                            downloadState = uiState.downloadState,
+                            isModelReady = uiState.isModelReady,
+                            useAiTitleGenerator = uiState.useAiTitleGenerator,
+                            aiTitleModelState = uiState.aiTitleModelState,
+                            onSelectVariant = viewModel::selectModelVariant,
+                            onSelectLanguageAndTask = viewModel::selectLanguageAndTask,
+                            onSelectInstantTitles = viewModel::selectInstantTitles,
+                            onSelectAiTitles = viewModel::selectAiTitles,
+                            onDownloadAiTitleModel = viewModel::downloadAiTitleModel,
+                            onCancelAiTitleDownload = viewModel::cancelAiTitleDownload,
+                            onRetryOrStart = { viewModel.startOrRetryDownload(forceRedownload = false) },
+                            onCancel = viewModel::cancelDownload,
+                            onContinue = viewModel::goNext,
+                        )
+
+                        else -> ReadyStep(
+                            selfCheckState = uiState.selfCheckState,
+                            selectedModelVariant = uiState.selectedModelVariant,
+                            selectedLanguage = uiState.defaultLanguage,
+                            selectedTask = uiState.defaultTask,
+                            stereoEnabled = uiState.stereoEnabled,
+                            deviceCapabilities = uiState.deviceCapabilities,
+                            useAiTitleGenerator = uiState.useAiTitleGenerator,
+                            aiTitleModelState = uiState.aiTitleModelState,
+                            onRetry = viewModel::runSelfCheck,
+                            onFinish = { viewModel.completeOnboarding(onOnboardingComplete) },
+                        )
+                    }
+                }
+            }
+        },
+        overlay = {
+            LiquidGlassScrollEdge(
+                isTop = true,
+                height = statusBarTop + 76.dp,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
             OnboardingHeader(
                 currentStep = uiState.currentStep,
                 totalSteps = OnboardingViewModel.TOTAL_STEPS,
@@ -129,95 +232,12 @@ fun OnboardingScreen(
                     haptics.tap()
                     viewModel.goBack()
                 },
-            )
-
-            AnimatedContent(
-                targetState = uiState.currentStep,
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .predictiveBackSurface(
-                        state = stepBackState,
-                        maxShrink = 0.05f,
-                        maxShiftDp = 24.dp,
-                        maxFade = 0.14f,
-                    ),
-                transitionSpec = {
-                    if (reducedMotion) {
-                        fadeIn(snap()) togetherWith fadeOut(snap())
-                    } else {
-                        val forward = uiState.movingForward
-                        val enterOffset: (Int) -> Int = { width -> if (forward) width / 4 else -width / 4 }
-                        val exitOffset: (Int) -> Int = { width -> if (forward) -width / 5 else width / 5 }
-                        (slideInHorizontally(spatialSpec, enterOffset) + fadeIn(effectsSpec)) togetherWith
-                            (slideOutHorizontally(spatialSpec, exitOffset) + fadeOut(effectsSpec))
-                    }
-                },
-                label = "onboarding_step_transition",
-            ) { step ->
-                when (step) {
-                    OnboardingViewModel.STEP_WELCOME -> WelcomeStep(
-                        onGetStarted = viewModel::goNext,
-                    )
-
-                    OnboardingViewModel.STEP_PERMISSIONS -> PermissionsAndHardwareStep(
-                        isMicGranted = uiState.isMicGranted,
-                        isNotificationGranted = uiState.isNotificationGranted,
-                        micPermanentlyDenied = uiState.micPermanentlyDenied,
-                        deviceCapabilities = uiState.deviceCapabilities,
-                        microphoneCapabilities = uiState.microphoneCapabilities,
-                        stereoEnabled = uiState.stereoEnabled,
-                        onMicPermissionResult = {
-                            hasRequestedMic = true
-                            refreshPermissions()
-                            viewModel.refreshMicrophoneCapabilities()
-                        },
-                        onNotificationPermissionResult = {
-                            refreshPermissions()
-                        },
-                        onMicRequested = { hasRequestedMic = true },
-                        onOpenAppSettings = { context.openAppSettings() },
-                        onRefreshMics = viewModel::refreshMicrophoneCapabilities,
-                        onToggleStereo = viewModel::setStereoEnabled,
-                        onContinue = viewModel::goNext,
-                    )
-
-                    OnboardingViewModel.STEP_MODEL_LANGUAGE -> SpeechEngineAndLanguageStep(
-                        selectedModelVariant = uiState.selectedModelVariant,
-                        deviceCapabilities = uiState.deviceCapabilities,
-                        selectedLanguage = uiState.defaultLanguage,
-                        selectedTask = uiState.defaultTask,
-                        downloadState = uiState.downloadState,
-                        isModelReady = uiState.isModelReady,
-                        useAiTitleGenerator = uiState.useAiTitleGenerator,
-                        aiTitleModelState = uiState.aiTitleModelState,
-                        onSelectVariant = viewModel::selectModelVariant,
-                        onSelectLanguageAndTask = viewModel::selectLanguageAndTask,
-                        onSelectInstantTitles = viewModel::selectInstantTitles,
-                        onSelectAiTitles = viewModel::selectAiTitles,
-                        onDownloadAiTitleModel = viewModel::downloadAiTitleModel,
-                        onCancelAiTitleDownload = viewModel::cancelAiTitleDownload,
-                        onRetryOrStart = { viewModel.startOrRetryDownload(forceRedownload = false) },
-                        onCancel = viewModel::cancelDownload,
-                        onContinue = viewModel::goNext,
-                    )
-
-                    else -> ReadyStep(
-                        selfCheckState = uiState.selfCheckState,
-                        selectedModelVariant = uiState.selectedModelVariant,
-                        selectedLanguage = uiState.defaultLanguage,
-                        selectedTask = uiState.defaultTask,
-                        stereoEnabled = uiState.stereoEnabled,
-                        deviceCapabilities = uiState.deviceCapabilities,
-                        useAiTitleGenerator = uiState.useAiTitleGenerator,
-                        aiTitleModelState = uiState.aiTitleModelState,
-                        onRetry = viewModel::runSelfCheck,
-                        onFinish = { viewModel.completeOnboarding(onOnboardingComplete) },
-                    )
-                }
-            }
-        }
-    }
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding(),
+            )
+        },
+    )
 }
 
 @Composable
@@ -225,23 +245,23 @@ private fun OnboardingHeader(
     currentStep: Int,
     totalSteps: Int,
     onBack: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (currentStep > 0) {
-            IconButton(
+            LiquidGlassIconButton(
                 onClick = onBack,
-                modifier = Modifier.size(48.dp),
+                contentDescription = "Back",
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onSurface,
+                    contentDescription = null,
                 )
             }
         } else {
@@ -254,13 +274,17 @@ private fun OnboardingHeader(
             modifier = Modifier.weight(1f),
         )
 
-        Text(
-            text = "Step ${currentStep + 1} of $totalSteps",
-            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            modifier = Modifier.padding(end = 10.dp),
-        )
+        LiquidGlassCapsuleBar(
+            elevation = 2.dp,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Text(
+                text = "Step ${currentStep + 1}/$totalSteps",
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
     }
 }
 

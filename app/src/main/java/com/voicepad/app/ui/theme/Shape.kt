@@ -14,12 +14,12 @@ val VoicePadShapes = Shapes(
 )
 
 /**
- * Returns Material 3 Expressive grouped-card rounding: large outer corners (`24.dp`)
- * and tight inner corners (`6.dp`) between adjacent items in a vertical list.
+ * Returns seamless inset-grouped rounding: rounded outer corners (`22.dp`)
+ * and square inner edges (`0.dp`) separated by `0.5.dp` inset hairlines.
  */
 fun expressiveGroupedShape(position: Int, total: Int): Shape {
-    val outer = 24.dp
-    val inner = 6.dp
+    val outer = 22.dp
+    val inner = 0.dp
     return when {
         total <= 1 -> RoundedCornerShape(outer)
         position <= 0 -> RoundedCornerShape(

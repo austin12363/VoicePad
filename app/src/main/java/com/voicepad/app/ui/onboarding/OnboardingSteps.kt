@@ -98,6 +98,7 @@ import com.voicepad.app.ui.components.ExpressiveSwitchRow
 import com.voicepad.app.ui.components.ExpressiveTonalPill
 import com.voicepad.app.ui.components.LanguageBadge
 import com.voicepad.app.ui.components.LanguageSelectorBottomSheet
+import com.voicepad.app.ui.components.LiquidSegmentedControl
 import com.voicepad.app.ui.components.rememberVoicePadHaptics
 import com.voicepad.app.ui.theme.LocalReducedMotion
 import com.voicepad.app.ui.theme.VoicePadTabularStyles
@@ -778,40 +779,13 @@ internal fun SpeechEngineAndLanguageStep(
                     total = 2,
                     contentPadding = PaddingValues(16.dp),
                 ) {
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        ONBOARDING_TASK_OPTIONS.forEachIndexed { index, (taskValue, label) ->
-                            SegmentedButton(
-                                selected = selectedTask == taskValue,
-                                onClick = {
-                                    haptics.tap()
-                                    onSelectLanguageAndTask(selectedLanguage, taskValue)
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(
-                                    index = index,
-                                    count = ONBOARDING_TASK_OPTIONS.size,
-                                ),
-                                border = BorderStroke(0.dp, Color.Transparent),
-                                colors = SegmentedButtonDefaults.colors(
-                                    activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    activeBorderColor = Color.Transparent,
-                                    inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    inactiveBorderColor = Color.Transparent,
-                                ),
-                                icon = {},
-                                label = {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                            )
-                        }
-                    }
+                    LiquidSegmentedControl(
+                        options = ONBOARDING_TASK_OPTIONS,
+                        selected = selectedTask,
+                        onSelect = { taskValue ->
+                            onSelectLanguageAndTask(selectedLanguage, taskValue)
+                        },
+                    )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = if (selectedTask == UserPreferencesRepository.TASK_TRANSLATE) {

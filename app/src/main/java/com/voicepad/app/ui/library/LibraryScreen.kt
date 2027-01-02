@@ -20,6 +20,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -29,13 +30,17 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -72,24 +77,15 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FloatingToolbarDefaults
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -106,7 +102,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -133,10 +128,17 @@ import com.voicepad.app.ui.components.ExpressiveTonalPill
 import com.voicepad.app.ui.components.GroupBadgePill
 import com.voicepad.app.ui.components.GroupPickerBottomSheet
 import com.voicepad.app.ui.components.LanguageSelectorBottomSheet
+import com.voicepad.app.ui.components.LiquidGlassBackdropContainer
+import com.voicepad.app.ui.components.LiquidGlassCapsuleBar
+import com.voicepad.app.ui.components.LiquidGlassHairline
+import com.voicepad.app.ui.components.LiquidGlassIconButton
+import com.voicepad.app.ui.components.LiquidGlassScrollEdge
+import com.voicepad.app.ui.components.LiquidGlassVariant
 import com.voicepad.app.ui.components.MorphingMiniRecorder
 import com.voicepad.app.ui.components.TranscriptionStatusBadge
 import com.voicepad.app.ui.components.VoicePadPredictiveBackHandler
 import com.voicepad.app.ui.components.groupColorFor
+import com.voicepad.app.ui.components.liquidGlass
 import com.voicepad.app.ui.components.predictiveBackDismissBar
 import com.voicepad.app.ui.components.rememberPredictiveBackState
 import com.voicepad.app.ui.components.rememberVoicePadHaptics
@@ -170,7 +172,6 @@ fun LibraryScreen(
     val reducedMotion = LocalReducedMotion.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     val recordings by viewModel.recordings.collectAsStateWithLifecycle()
     val allRecordingsCount by viewModel.allRecordingsCount.collectAsStateWithLifecycle()
@@ -314,301 +315,99 @@ fun LibraryScreen(
         else -> "$allRecordingsCount recordings"
     }
 
-    Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .let {
-                if (!isSelectionMode && !isSearchActive) {
-                    it.nestedScroll(scrollBehavior.nestedScrollConnection)
-                } else {
-                    it
-                }
-            },
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            if (isSelectionMode || isSearchActive) {
-                TopAppBar(
-                    modifier = Modifier.predictiveBackDismissBar(
-                        state = modeBackState,
-                        maxShrink = 0.03f,
-                        maxShiftDp = 16.dp,
-                        maxFade = 0.35f,
-                    ),
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = if (isSelectionMode) {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
-                        titleContentColor = MaterialTheme.colorScheme.onSurface,
-                        navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-                        actionIconContentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    navigationIcon = {
-                        IconButton(
-                            onClick = {
-                                haptics.tap()
-                                if (isSelectionMode) viewModel.clearSelection()
-                                else viewModel.toggleSearch()
-                            },
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (isSelectionMode) {
-                                    Icons.Rounded.Close
-                                } else {
-                                    Icons.AutoMirrored.Rounded.ArrowBack
-                                },
-                                contentDescription = if (isSelectionMode) "Exit selection" else "Close search",
-                            )
-                        }
-                    },
-                    title = {
-                        if (isSelectionMode) {
-                            Text(
-                                text = "${selectedIds.size} selected",
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                maxLines = 1,
-                            )
-                        } else {
-                            InlineSearchPill(
-                                query = searchQuery,
-                                onQueryChange = viewModel::updateSearchQuery,
-                                onClear = viewModel::clearSearch,
-                            )
-                        }
-                    },
-                    actions = {
-                        if (isSelectionMode) {
-                            IconButton(
-                                onClick = {
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val topBarClearance = statusBarTop + 76.dp
+    val bottomClearance = navBarBottom + if (isRecorderActive) 224.dp else 108.dp
+    val isDarkTheme = LocalIsDarkTheme.current
+
+    LiquidGlassBackdropContainer(
+        modifier = modifier.fillMaxSize(),
+        content = {
+            when {
+                !hasLoaded -> Unit
+
+                recordings.isEmpty() -> {
+                    val isSearching = isSearchActive && searchQuery.isNotBlank()
+                    val isFilteredByGroup = selectedGroupFilter != GroupFilter.All
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = topBarClearance),
+                    ) {
+                        if (!isSelectionMode && (groups.isNotEmpty() || allRecordingsCount > 0)) {
+                            GroupFilterBar(
+                                groups = groups,
+                                groupCounts = groupCounts,
+                                totalCount = allRecordingsCount,
+                                selectedFilter = selectedGroupFilter,
+                                onSelectFilter = {
                                     haptics.tap()
-                                    if (allSelected) {
-                                        viewModel.clearSelection()
+                                    viewModel.selectGroupFilter(it)
+                                },
+                                onAddGroup = {
+                                    haptics.tap()
+                                    showCreateGroupDialog = true
+                                },
+                                onLongPressGroup = { group ->
+                                    haptics.longPress()
+                                    editingGroup = group
+                                },
+                            )
+                        }
+                        if (showPermissionBanner && !hasMicPermission) {
+                            LibraryNoticeBanner(
+                                icon = Icons.Rounded.MicOff,
+                                message = if (permissionDeniedOnce) {
+                                    "Microphone permission is off. Enable it in Settings to record."
+                                } else {
+                                    "Allow microphone access to start recording."
+                                },
+                                actionLabel = if (permissionDeniedOnce) "Settings" else "Allow",
+                                onAction = {
+                                    if (permissionDeniedOnce) {
+                                        val intent = Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.fromParts("package", context.packageName, null),
+                                        )
+                                        context.startActivity(intent)
                                     } else {
-                                        viewModel.selectAll(recordings.map { it.id })
+                                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                     }
                                 },
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (allSelected) {
-                                        Icons.Rounded.Deselect
-                                    } else {
-                                        Icons.Rounded.SelectAll
-                                    },
-                                    contentDescription = if (allSelected) "Deselect all" else "Select all",
-                                )
-                            }
-                        } else {
-                            IconButton(
-                                onClick = {
-                                    haptics.tap()
-                                    onOpenSettings()
-                                },
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Settings,
-                                    contentDescription = "Settings",
-                                )
-                            }
-                        }
-                    },
-                )
-            } else {
-                LargeFlexibleTopAppBar(
-                    title = {
-                        Text(
-                            text = "VoicePad",
-                            maxLines = 1,
-                        )
-                    },
-                    subtitle = {
-                        Text(
-                            text = librarySubtitle,
-                            maxLines = 1,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                        )
-                    },
-                    actions = {
-                        FilledTonalIconButton(
-                            onClick = handleImportAudio,
-                            enabled = !importState.isImporting,
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                            ),
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.UploadFile,
-                                contentDescription = "Import audio",
+                                onDismiss = { showPermissionBanner = false },
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                             )
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        FilledTonalIconButton(
-                            onClick = {
-                                haptics.tap()
-                                viewModel.toggleSearch()
-                            },
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                            ),
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = "Search recordings",
+                        if (session.errorMessage != null) {
+                            LibraryErrorBanner(
+                                message = session.errorMessage.orEmpty(),
+                                onDismiss = viewModel::clearRecorderError,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                             )
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        FilledTonalIconButton(
-                            onClick = {
-                                haptics.tap()
-                                onOpenSettings()
-                            },
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                            ),
-                            modifier = Modifier
-                                .padding(end = 8.dp)
-                                .size(48.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "Settings",
+                        if (importState.isImporting) {
+                            LibraryImportBanner(
+                                currentIndex = importState.currentIndex,
+                                totalCount = importState.totalCount,
+                                currentFileName = importState.currentFileName,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                             )
                         }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        titleContentColor = MaterialTheme.colorScheme.onSurface,
-                        actionIconContentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    scrollBehavior = scrollBehavior,
-                )
-            }
-        },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Horizontal Group Filter Chip Bar
-                if (!isSelectionMode && (groups.isNotEmpty() || allRecordingsCount > 0)) {
-                    GroupFilterBar(
-                        groups = groups,
-                        groupCounts = groupCounts,
-                        totalCount = allRecordingsCount,
-                        selectedFilter = selectedGroupFilter,
-                        onSelectFilter = {
-                            haptics.tap()
-                            viewModel.selectGroupFilter(it)
-                        },
-                        onAddGroup = {
-                            haptics.tap()
-                            showCreateGroupDialog = true
-                        },
-                        onLongPressGroup = { group ->
-                            haptics.longPress()
-                            editingGroup = group
-                        },
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = showPermissionBanner && !hasMicPermission,
-                    enter = fadeIn(tween(if (reducedMotion) 0 else 180)),
-                    exit = fadeOut(tween(if (reducedMotion) 0 else 140)),
-                ) {
-                    LibraryNoticeBanner(
-                        icon = Icons.Rounded.MicOff,
-                        message = if (permissionDeniedOnce) {
-                            "Microphone permission is off. Enable it in Settings to record."
-                        } else {
-                            "Allow microphone access to start recording."
-                        },
-                        actionLabel = if (permissionDeniedOnce) "Settings" else "Allow",
-                        onAction = {
-                            if (permissionDeniedOnce) {
-                                val intent = Intent(
-                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    Uri.fromParts("package", context.packageName, null),
-                                )
-                                context.startActivity(intent)
-                            } else {
-                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        },
-                        onDismiss = { showPermissionBanner = false },
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = session.errorMessage != null,
-                    enter = fadeIn(tween(if (reducedMotion) 0 else 180)),
-                    exit = fadeOut(tween(if (reducedMotion) 0 else 140)),
-                ) {
-                    LibraryErrorBanner(
-                        message = session.errorMessage.orEmpty(),
-                        onDismiss = viewModel::clearRecorderError,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = importState.isImporting,
-                    enter = fadeIn(tween(if (reducedMotion) 0 else 180)),
-                    exit = fadeOut(tween(if (reducedMotion) 0 else 140)),
-                ) {
-                    LibraryImportBanner(
-                        currentIndex = importState.currentIndex,
-                        totalCount = importState.totalCount,
-                        currentFileName = importState.currentFileName,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = importState.statusMessage != null && !importState.isImporting,
-                    enter = fadeIn(tween(if (reducedMotion) 0 else 180)),
-                    exit = fadeOut(tween(if (reducedMotion) 0 else 140)),
-                ) {
-                    LibraryInfoBanner(
-                        message = importState.statusMessage.orEmpty(),
-                        onDismiss = viewModel::clearImportMessages,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = importState.errorMessage != null && !importState.isImporting,
-                    enter = fadeIn(tween(if (reducedMotion) 0 else 180)),
-                    exit = fadeOut(tween(if (reducedMotion) 0 else 140)),
-                ) {
-                    LibraryErrorBanner(
-                        message = importState.errorMessage.orEmpty(),
-                        onDismiss = viewModel::clearImportMessages,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    )
-                }
-
-                when {
-                    !hasLoaded -> Unit
-
-                    recordings.isEmpty() -> {
-                        val isSearching = isSearchActive && searchQuery.isNotBlank()
-                        val isFilteredByGroup = selectedGroupFilter != GroupFilter.All
+                        if (importState.statusMessage != null && !importState.isImporting) {
+                            LibraryInfoBanner(
+                                message = importState.statusMessage.orEmpty(),
+                                onDismiss = viewModel::clearImportMessages,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            )
+                        }
+                        if (importState.errorMessage != null && !importState.isImporting) {
+                            LibraryErrorBanner(
+                                message = importState.errorMessage.orEmpty(),
+                                onDismiss = viewModel::clearImportMessages,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            )
+                        }
                         LibraryEmptyState(
                             isSearchResult = isSearching,
                             isGroupEmpty = !isSearching && isFilteredByGroup,
@@ -622,81 +421,351 @@ fun LibraryScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(horizontal = 32.dp)
-                                .padding(bottom = 112.dp),
+                                .padding(bottom = bottomClearance),
                         )
                     }
+                }
 
-                    else -> {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(
-                                top = 4.dp,
-                                bottom = if (isRecorderActive) 236.dp else 112.dp,
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            top = topBarClearance,
+                            bottom = bottomClearance,
+                        ),
+                    ) {
+                        if (!isSelectionMode && (groups.isNotEmpty() || allRecordingsCount > 0)) {
+                            item(key = "group_filter_bar") {
+                                GroupFilterBar(
+                                    groups = groups,
+                                    groupCounts = groupCounts,
+                                    totalCount = allRecordingsCount,
+                                    selectedFilter = selectedGroupFilter,
+                                    onSelectFilter = {
+                                        haptics.tap()
+                                        viewModel.selectGroupFilter(it)
+                                    },
+                                    onAddGroup = {
+                                        haptics.tap()
+                                        showCreateGroupDialog = true
+                                    },
+                                    onLongPressGroup = { group ->
+                                        haptics.longPress()
+                                        editingGroup = group
+                                    },
+                                )
+                            }
+                        }
+
+                        if (showPermissionBanner && !hasMicPermission) {
+                            item(key = "permission_banner") {
+                                LibraryNoticeBanner(
+                                    icon = Icons.Rounded.MicOff,
+                                    message = if (permissionDeniedOnce) {
+                                        "Microphone permission is off. Enable it in Settings to record."
+                                    } else {
+                                        "Allow microphone access to start recording."
+                                    },
+                                    actionLabel = if (permissionDeniedOnce) "Settings" else "Allow",
+                                    onAction = {
+                                        if (permissionDeniedOnce) {
+                                            val intent = Intent(
+                                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                Uri.fromParts("package", context.packageName, null),
+                                            )
+                                            context.startActivity(intent)
+                                        } else {
+                                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
+                                    },
+                                    onDismiss = { showPermissionBanner = false },
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+
+                        if (session.errorMessage != null) {
+                            item(key = "session_error_banner") {
+                                LibraryErrorBanner(
+                                    message = session.errorMessage.orEmpty(),
+                                    onDismiss = viewModel::clearRecorderError,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+
+                        if (importState.isImporting) {
+                            item(key = "import_progress_banner") {
+                                LibraryImportBanner(
+                                    currentIndex = importState.currentIndex,
+                                    totalCount = importState.totalCount,
+                                    currentFileName = importState.currentFileName,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+
+                        if (importState.statusMessage != null && !importState.isImporting) {
+                            item(key = "import_status_banner") {
+                                LibraryInfoBanner(
+                                    message = importState.statusMessage.orEmpty(),
+                                    onDismiss = viewModel::clearImportMessages,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+
+                        if (importState.errorMessage != null && !importState.isImporting) {
+                            item(key = "import_error_banner") {
+                                LibraryErrorBanner(
+                                    message = importState.errorMessage.orEmpty(),
+                                    onDismiss = viewModel::clearImportMessages,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
+
+                        groupedRecordings.forEachIndexed { groupIndex, group ->
+                            item(key = "header_${group.bucket.name}") {
+                                ExpressiveSectionHeader(
+                                    title = group.bucket.label,
+                                    modifier = Modifier.padding(
+                                        start = 16.dp,
+                                        end = 16.dp,
+                                        top = if (groupIndex == 0) 8.dp else 18.dp,
+                                        bottom = 2.dp,
+                                    ),
+                                )
+                            }
+
+                            itemsIndexed(
+                                items = group.items,
+                                key = { _, item -> item.id },
+                            ) { itemIndex, recording ->
+                                val isSelected = recording.id in selectedIds
+                                RecordingGroupCard(
+                                    recording = recording,
+                                    assignedGroup = recording.groupId?.let { groupsById[it] },
+                                    showGroupChip = selectedGroupFilter == GroupFilter.All,
+                                    bucket = group.bucket,
+                                    is24Hour = is24Hour,
+                                    position = itemIndex,
+                                    total = group.items.size,
+                                    isDarkTheme = isDarkTheme,
+                                    isSelectionMode = isSelectionMode,
+                                    isSelected = isSelected,
+                                    onClick = {
+                                        if (isSelectionMode) {
+                                            haptics.tap()
+                                            viewModel.toggleSelection(recording.id)
+                                        } else {
+                                            haptics.tap()
+                                            onOpenDetail(recording.id)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        haptics.longPress()
+                                        viewModel.enterSelection(recording.id)
+                                    },
+                                    onRename = { pendingRenameRecording = recording },
+                                    onMoveToGroup = { pendingGroupAssignIds = setOf(recording.id) },
+                                    onSelect = { viewModel.enterSelection(recording.id) },
+                                    onShare = { shareSelection(listOf(recording)) },
+                                    onDelete = { pendingDeleteIds = setOf(recording.id) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        overlay = {
+            // Top scroll edge dissolve beneath floating Liquid Glass chrome
+            LiquidGlassScrollEdge(
+                isTop = true,
+                height = statusBarTop + 88.dp,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+
+            // Floating Liquid Glass top navigation chrome
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            ) {
+                if (isSelectionMode || isSearchActive) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .predictiveBackDismissBar(
+                                state = modeBackState,
+                                maxShrink = 0.03f,
+                                maxShiftDp = 16.dp,
+                                maxFade = 0.35f,
                             ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        LiquidGlassIconButton(
+                            onClick = {
+                                haptics.tap()
+                                if (isSelectionMode) viewModel.clearSelection()
+                                else viewModel.toggleSearch()
+                            },
+                            contentDescription = if (isSelectionMode) "Exit selection" else "Close search",
                         ) {
-                            groupedRecordings.forEachIndexed { groupIndex, group ->
-                                val bucketTitle = group.bucket.label
-                                    .lowercase(Locale.getDefault())
-                                    .replaceFirstChar { it.titlecase(Locale.getDefault()) }
+                            Icon(
+                                imageVector = if (isSelectionMode) {
+                                    Icons.Rounded.Close
+                                } else {
+                                    Icons.AutoMirrored.Rounded.ArrowBack
+                                },
+                                contentDescription = null,
+                            )
+                        }
 
-                                item(key = "header_${group.bucket.name}") {
-                                    ExpressiveSectionHeader(
-                                        title = bucketTitle,
-                                        modifier = Modifier.padding(
-                                            start = 16.dp,
-                                            end = 16.dp,
-                                            top = if (groupIndex == 0) 6.dp else 18.dp,
-                                            bottom = 2.dp,
-                                        ),
-                                    )
-                                }
-
-                                itemsIndexed(
-                                    items = group.items,
-                                    key = { _, item -> item.id },
-                                ) { itemIndex, recording ->
-                                    val isLast = itemIndex == group.items.lastIndex
-                                    val isSelected = recording.id in selectedIds
-                                    RecordingGroupCard(
-                                        recording = recording,
-                                        assignedGroup = recording.groupId?.let { groupsById[it] },
-                                        showGroupChip = selectedGroupFilter == GroupFilter.All,
-                                        bucket = group.bucket,
-                                        is24Hour = is24Hour,
-                                        position = itemIndex,
-                                        total = group.items.size,
-                                        isSelectionMode = isSelectionMode,
-                                        isSelected = isSelected,
-                                        onClick = {
-                                            if (isSelectionMode) {
-                                                haptics.tap()
-                                                viewModel.toggleSelection(recording.id)
-                                            } else {
-                                                haptics.tap()
-                                                onOpenDetail(recording.id)
-                                            }
-                                        },
-                                        onLongClick = {
-                                            haptics.longPress()
-                                            viewModel.enterSelection(recording.id)
-                                        },
-                                        onRename = { pendingRenameRecording = recording },
-                                        onMoveToGroup = { pendingGroupAssignIds = setOf(recording.id) },
-                                        onSelect = { viewModel.enterSelection(recording.id) },
-                                        onShare = { shareSelection(listOf(recording)) },
-                                        onDelete = { pendingDeleteIds = setOf(recording.id) },
-                                    )
-                                    if (!isLast) {
-                                        Spacer(modifier = Modifier.height(2.dp))
+                        if (isSelectionMode) {
+                            LiquidGlassCapsuleBar(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp),
+                                contentPadding = PaddingValues(horizontal = 18.dp),
+                            ) {
+                                Text(
+                                    text = "${selectedIds.size} selected",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            LiquidGlassIconButton(
+                                onClick = {
+                                    haptics.tap()
+                                    if (allSelected) {
+                                        viewModel.clearSelection()
+                                    } else {
+                                        viewModel.selectAll(recordings.map { it.id })
                                     }
-                                }
+                                },
+                                contentDescription = if (allSelected) "Deselect all" else "Select all",
+                            ) {
+                                Icon(
+                                    imageVector = if (allSelected) {
+                                        Icons.Rounded.Deselect
+                                    } else {
+                                        Icons.Rounded.SelectAll
+                                    },
+                                    contentDescription = null,
+                                )
+                            }
+                        } else {
+                            InlineSearchPill(
+                                query = searchQuery,
+                                onQueryChange = viewModel::updateSearchQuery,
+                                onClear = viewModel::clearSearch,
+                                modifier = Modifier.weight(1f),
+                            )
+                            LiquidGlassIconButton(
+                                onClick = {
+                                    haptics.tap()
+                                    onOpenSettings()
+                                },
+                                contentDescription = "Settings",
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = null,
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 4.dp, end = 12.dp),
+                        ) {
+                            Text(
+                                text = "VoicePad",
+                                style = MaterialTheme.typography.headlineMediumEmphasized,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = librarySubtitle,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                        // Single monochromatic grouped Liquid Glass capsule
+                        LiquidGlassCapsuleBar(
+                            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+                        ) {
+                            IconButton(
+                                onClick = handleImportAudio,
+                                enabled = !importState.isImporting,
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.UploadFile,
+                                    contentDescription = "Import audio",
+                                    tint = if (importState.isImporting) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f)
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    haptics.tap()
+                                    viewModel.toggleSearch()
+                                },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = "Search recordings",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    haptics.tap()
+                                    onOpenSettings()
+                                },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = "Settings",
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                )
                             }
                         }
                     }
                 }
             }
 
-            // Floating bottom layer: Vibrant HorizontalFloatingToolbar (selection) OR Morphing Mini-Recorder Popup
+            // Bottom scroll edge dissolve beneath floating Record / mini-recorder / selection bar
+            LiquidGlassScrollEdge(
+                isTop = false,
+                height = navBarBottom + if (isRecorderActive) 156.dp else 96.dp,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+
+            // Floating bottom layer: Liquid Glass Selection Toolbar OR Morphing Mini-Recorder Popup
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -770,8 +839,8 @@ fun LibraryScreen(
                     )
                 }
             }
-        }
-    }
+        },
+    )
 
     pendingRenameRecording?.let { target ->
         RenameRecordingDialog(
@@ -1070,6 +1139,7 @@ private fun RecordingGroupCard(
     is24Hour: Boolean,
     position: Int,
     total: Int,
+    isDarkTheme: Boolean,
     isSelectionMode: Boolean,
     isSelected: Boolean,
     onClick: () -> Unit,
@@ -1082,7 +1152,6 @@ private fun RecordingGroupCard(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val reducedMotion = LocalReducedMotion.current
-    val shape = expressiveGroupedShape(position = position, total = total)
 
     val containerColor by animateColorAsState(
         targetValue = if (isSelected) {
@@ -1107,248 +1176,261 @@ private fun RecordingGroupCard(
         !recording.errorMessage.isNullOrBlank()
     val showStatusBadge = recording.status != TranscriptionStatus.COMPLETED
 
+    val cardShape = expressiveGroupedShape(position = position, total = total)
+    val outerHairlineModifier = if (isDarkTheme && total == 1) {
+        Modifier.border(0.5.dp, Color.White.copy(alpha = 0.08f), cardShape)
+    } else {
+        Modifier
+    }
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
-            .clip(shape)
+            .clip(cardShape)
+            .then(outerHairlineModifier)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
             ),
-        shape = shape,
+        shape = cardShape,
         color = containerColor,
         shadowElevation = 0.dp,
         tonalElevation = 0.dp,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = 16.dp,
-                    end = if (isSelectionMode) 16.dp else 4.dp,
-                    top = 12.dp,
-                    bottom = 12.dp,
-                ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            AnimatedVisibility(
-                visible = isSelectionMode,
-                enter = scaleIn(tween(if (reducedMotion) 0 else 150)) + fadeIn(tween(if (reducedMotion) 0 else 120)),
-                exit = scaleOut(tween(if (reducedMotion) 0 else 120)) + fadeOut(tween(if (reducedMotion) 0 else 100)),
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = 16.dp,
+                        end = if (isSelectionMode) 16.dp else 4.dp,
+                        top = 12.dp,
+                        bottom = 12.dp,
+                    ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (isSelected) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHighest
-                            },
-                        ),
-                    contentAlignment = Alignment.Center,
+                AnimatedVisibility(
+                    visible = isSelectionMode,
+                    enter = scaleIn(tween(if (reducedMotion) 0 else 150)) + fadeIn(tween(if (reducedMotion) 0 else 120)),
+                    exit = scaleOut(tween(if (reducedMotion) 0 else 120)) + fadeOut(tween(if (reducedMotion) 0 else 100)),
                 ) {
-                    if (isSelected) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = "Selected",
-                            tint = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(15.dp),
-                        )
-                    }
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                // Row 1: Smart title + tabular duration + 48dp overflow button
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = recording.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = formatDuration(recording.durationMs),
-                        style = VoicePadTabularStyles.scrubberTime,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                    if (!isSelectionMode) {
-                        Box {
-                            IconButton(
-                                onClick = { menuExpanded = true },
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.MoreVert,
-                                    contentDescription = "More options",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = menuExpanded,
-                                onDismissRequest = { menuExpanded = false },
-                                shape = RoundedCornerShape(18.dp),
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                tonalElevation = 0.dp,
-                                shadowElevation = 4.dp,
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Rename", style = MaterialTheme.typography.bodyMedium) },
-                                    leadingIcon = {
-                                        Icon(Icons.Rounded.Edit, null, modifier = Modifier.size(18.dp))
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onRename()
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Move to group", style = MaterialTheme.typography.bodyMedium) },
-                                    leadingIcon = {
-                                        Icon(Icons.Rounded.FolderOpen, null, modifier = Modifier.size(18.dp))
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onMoveToGroup()
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Select", style = MaterialTheme.typography.bodyMedium) },
-                                    leadingIcon = {
-                                        Icon(Icons.Rounded.CheckCircleOutline, null, modifier = Modifier.size(18.dp))
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onSelect()
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Share", style = MaterialTheme.typography.bodyMedium) },
-                                    leadingIcon = {
-                                        Icon(Icons.Rounded.Share, null, modifier = Modifier.size(18.dp))
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onShare()
-                                    },
-                                )
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "Delete",
-                                            color = MaterialTheme.colorScheme.error,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.DeleteOutline,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                    },
-                                    onClick = {
-                                        menuExpanded = false
-                                        onDelete()
-                                    },
-                                )
-                            }
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHighest
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = "Selected",
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(15.dp),
+                            )
                         }
                     }
                 }
 
-                // Row 2: Single-line transcript preview or failure detail
-                if (hasSnippet) {
-                    Text(
-                        text = recording.fullTranscript.replace('\n', ' ').trim(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(end = if (isSelectionMode) 0.dp else 12.dp),
-                    )
-                } else if (hasFailureDetail) {
-                    Text(
-                        text = recording.errorMessage.orEmpty(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(end = if (isSelectionMode) 0.dp else 12.dp),
-                    )
-                }
-
-                // Row 3: Calm metadata footer (timestamp, size, stereo/language/group chips)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(end = if (isSelectionMode) 0.dp else 12.dp, top = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (showTimestamp) {
+                    // Row 1: Smart title + tabular duration + 48dp overflow button
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            text = compactTime,
+                            text = recording.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = formatDuration(recording.durationMs),
+                            style = VoicePadTabularStyles.scrubberTime,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                        if (!isSelectionMode) {
+                            Box {
+                                IconButton(
+                                    onClick = { menuExpanded = true },
+                                    modifier = Modifier.size(48.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "More options",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = menuExpanded,
+                                    onDismissRequest = { menuExpanded = false },
+                                    shape = RoundedCornerShape(18.dp),
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    tonalElevation = 0.dp,
+                                    shadowElevation = 6.dp,
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Rename", style = MaterialTheme.typography.bodyMedium) },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.Edit, null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onRename()
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Move to group", style = MaterialTheme.typography.bodyMedium) },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.FolderOpen, null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onMoveToGroup()
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Select", style = MaterialTheme.typography.bodyMedium) },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.CheckCircleOutline, null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onSelect()
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Share", style = MaterialTheme.typography.bodyMedium) },
+                                        leadingIcon = {
+                                            Icon(Icons.Rounded.Share, null, modifier = Modifier.size(18.dp))
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onShare()
+                                        },
+                                    )
+                                    LiquidGlassHairline()
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "Delete",
+                                                color = MaterialTheme.colorScheme.error,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteOutline,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        },
+                                        onClick = {
+                                            menuExpanded = false
+                                            onDelete()
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Row 2: Single-line transcript preview or failure detail
+                    if (hasSnippet) {
+                        Text(
+                            text = recording.fullTranscript.replace('\n', ' ').trim(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(end = if (isSelectionMode) 0.dp else 12.dp),
+                        )
+                    } else if (hasFailureDetail) {
+                        Text(
+                            text = recording.errorMessage.orEmpty(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(end = if (isSelectionMode) 0.dp else 12.dp),
+                        )
+                    }
+
+                    // Row 3: Calm metadata footer (timestamp, size, stereo/language/group chips)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = if (isSelectionMode) 0.dp else 12.dp, top = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        if (showTimestamp) {
+                            Text(
+                                text = compactTime,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                maxLines = 1,
+                            )
+                            MetadataDot()
+                        }
+                        Text(
+                            text = formatFileSize(recording.fileSizeBytes),
                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
                             maxLines = 1,
                         )
-                        MetadataDot()
-                    }
-                    Text(
-                        text = formatFileSize(recording.fileSizeBytes),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                        maxLines = 1,
-                    )
-                    if (recording.channelCount >= 2) {
+                        if (recording.channelCount >= 2) {
+                            ExpressiveTonalPill(
+                                text = "Stereo",
+                                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
                         ExpressiveTonalPill(
-                            text = "Stereo",
-                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            text = WhisperLanguages.badgeFor(recording.languageCode),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    }
-                    ExpressiveTonalPill(
-                        text = WhisperLanguages.badgeFor(recording.languageCode),
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (recording.task == UserPreferencesRepository.TASK_TRANSLATE) {
-                        ExpressiveTonalPill(
-                            text = "→ EN",
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        )
-                    }
-                    if (showGroupChip && assignedGroup != null) {
-                        GroupBadgePill(group = assignedGroup)
-                    }
-                    if (showStatusBadge) {
-                        Spacer(modifier = Modifier.weight(1f))
-                        TranscriptionStatusBadge(
-                            status = recording.status,
-                            progressChunk = recording.progressChunk,
-                            totalChunks = recording.totalChunks,
-                        )
+                        if (recording.task == UserPreferencesRepository.TASK_TRANSLATE) {
+                            ExpressiveTonalPill(
+                                text = "→ EN",
+                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            )
+                        }
+                        if (showGroupChip && assignedGroup != null) {
+                            GroupBadgePill(group = assignedGroup)
+                        }
+                        if (showStatusBadge) {
+                            Spacer(modifier = Modifier.weight(1f))
+                            TranscriptionStatusBadge(
+                                status = recording.status,
+                                progressChunk = recording.progressChunk,
+                                totalChunks = recording.totalChunks,
+                            )
+                        }
                     }
                 }
+            }
+            if (position < total - 1) {
+                LiquidGlassHairline(startInset = if (isSelectionMode) 52.dp else 16.dp)
             }
         }
     }
@@ -1365,44 +1447,67 @@ private fun SelectionFloatingToolbar(
     modifier: Modifier = Modifier,
 ) {
     val canRename = selectedCount == 1
-    HorizontalFloatingToolbar(
-        expanded = true,
+    LiquidGlassCapsuleBar(
         modifier = modifier,
-        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
-        content = {
-            IconButton(
-                onClick = onRename,
-                enabled = canRename,
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(Icons.Rounded.Edit, contentDescription = "Rename")
-            }
-            IconButton(
-                onClick = onGroup,
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(Icons.Rounded.FolderOpen, contentDescription = "Move to group")
-            }
-            IconButton(
-                onClick = onRetranscribe,
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "Re-transcribe")
-            }
-            IconButton(
-                onClick = onShare,
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(Icons.Rounded.Share, contentDescription = "Share")
-            }
-            IconButton(
-                onClick = onDelete,
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete")
-            }
-        },
-    )
+        elevation = 8.dp,
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+    ) {
+        IconButton(
+            onClick = onRename,
+            enabled = canRename,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Edit,
+                contentDescription = "Rename",
+                tint = if (canRename) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                },
+            )
+        }
+        IconButton(
+            onClick = onGroup,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.FolderOpen,
+                contentDescription = "Move to group",
+                tint = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        IconButton(
+            onClick = onRetranscribe,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = "Re-transcribe",
+                tint = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        IconButton(
+            onClick = onShare,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Share,
+                contentDescription = "Share",
+                tint = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+        IconButton(
+            onClick = onDelete,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.DeleteOutline,
+                contentDescription = "Delete",
+                tint = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
 }
 
 @Composable
@@ -1500,22 +1605,13 @@ private fun InlineSearchPill(
         focusRequester.requestFocus()
     }
 
-    Surface(
+    LiquidGlassCapsuleBar(
         modifier = modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .padding(end = 6.dp),
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        shadowElevation = 0.dp,
-        tonalElevation = 0.dp,
+            .height(48.dp),
+        elevation = 3.dp,
+        contentPadding = PaddingValues(start = 18.dp, end = 4.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(start = 18.dp, end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
             Box(
                 modifier = Modifier.weight(1f),
                 contentAlignment = Alignment.CenterStart,
@@ -1560,7 +1656,6 @@ private fun InlineSearchPill(
                 }
             }
         }
-    }
 }
 
 @Composable

@@ -40,9 +40,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 enum class DateBucket(val label: String) {
-    TODAY("TODAY"),
-    YESTERDAY("YESTERDAY"),
-    EARLIER("EARLIER"),
+    TODAY("Today"),
+    YESTERDAY("Yesterday"),
+    EARLIER("Earlier"),
 }
 
 sealed interface GroupFilter {

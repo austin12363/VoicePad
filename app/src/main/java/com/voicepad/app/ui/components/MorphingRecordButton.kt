@@ -13,6 +13,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -38,6 +39,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.voicepad.app.ui.theme.LocalIsDarkTheme
 import com.voicepad.app.ui.theme.LocalReducedMotion
 
 /**
@@ -111,6 +113,11 @@ fun MorphingRecordButton(
             }
             .clip(shape)
             .background(containerColor)
+            .border(
+                width = 0.75.dp,
+                brush = liquidGlassRimBrush(isDark = LocalIsDarkTheme.current, tinted = true),
+                shape = shape,
+            )
             .semantics { contentDescription = accessibilityLabel }
             .clickable(
                 enabled = enabled,

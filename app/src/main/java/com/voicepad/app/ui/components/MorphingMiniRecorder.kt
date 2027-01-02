@@ -68,19 +68,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.voicepad.app.audio.RecorderPhase
 import com.voicepad.app.audio.RecordingSessionState
 import com.voicepad.app.model.WhisperLanguages
+import com.voicepad.app.ui.theme.LocalIsDarkTheme
 import com.voicepad.app.ui.theme.LocalReducedMotion
 import com.voicepad.app.util.formatTimerTenths
 
 /**
- * Single continuous borderless Material 3 Expressive surface that starts recording on tap,
- * morphs fluidly upward/outward from the Record pill into a floating mini window,
- * and container-transforms into full-screen `RecorderScreen` via `SharedTransitionScope`.
+ * Single continuous Liquid Glass surface that starts recording on tap,
+ * morphs fluidly upward/outward from the primary-tinted Record pill into a floating frosted
+ * mini window, and container-transforms into full-screen `RecorderScreen` via `SharedTransitionScope`.
  */
 @Composable
 fun MorphingMiniRecorder(
@@ -102,29 +108,28 @@ fun MorphingMiniRecorder(
     var showDiscardConfirm by remember { mutableStateOf(false) }
     val reducedMotion = LocalReducedMotion.current
     val haptics = rememberVoicePadHaptics()
+    val collapsedInteraction = remember { MutableInteractionSource() }
+    val collapsedPressed by collapsedInteraction.collectIsPressedAsState()
+    val collapsedScale by animateFloatAsState(
+        targetValue = if (!isActive && collapsedPressed && !reducedMotion) 0.96f else 1f,
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.72f, stiffness = 500f),
+        label = "record_pill_press_scale",
+    )
 
     val sizeSpring = spring<IntSize>(dampingRatio = 0.80f, stiffness = 360f)
     val boundsSpring = spring<androidx.compose.ui.geometry.Rect>(dampingRatio = 0.84f, stiffness = 380f)
 
-    val containerColor by animateColorAsState(
-        targetValue = if (isActive) {
-            MaterialTheme.colorScheme.surfaceContainerHighest
-        } else {
-            MaterialTheme.colorScheme.primary
-        },
-        animationSpec = if (reducedMotion) snap() else tween(durationMillis = 220, easing = FastOutSlowInEasing),
-        label = "mini_recorder_container",
-    )
     val cornerRadius by animateDpAsState(
         targetValue = if (isActive) 28.dp else 32.dp,
         animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.82f, stiffness = 380f),
         label = "mini_recorder_corner",
     )
     val shadowElevation by animateDpAsState(
-        targetValue = if (isActive) 4.dp else 3.dp,
+        targetValue = if (isActive) 8.dp else 5.dp,
         animationSpec = if (reducedMotion) snap() else tween(durationMillis = 200),
         label = "mini_recorder_elevation",
     )
+    val shape = RoundedCornerShape(cornerRadius)
 
     val sharedSurfaceModifier = if (isActive && sharedTransitionScope != null && animatedVisibilityScope != null) {
         with(sharedTransitionScope) {
@@ -133,7 +138,7 @@ fun MorphingMiniRecorder(
                 animatedVisibilityScope = animatedVisibilityScope,
                 boundsTransform = { _, _ -> if (reducedMotion) snap() else boundsSpring },
                 resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
-                clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(cornerRadius)),
+                clipInOverlayDuringTransition = OverlayClip(shape),
             )
         }
     } else {
@@ -144,19 +149,26 @@ fun MorphingMiniRecorder(
         modifier = modifier.padding(horizontal = 16.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Surface(
+        Box(
             modifier = sharedSurfaceModifier
+                .graphicsLayer {
+                    scaleX = collapsedScale
+                    scaleY = collapsedScale
+                }
                 .then(if (isActive) Modifier.fillMaxWidth().widthIn(max = 420.dp) else Modifier)
                 .then(
                     if (reducedMotion) Modifier else Modifier.animateContentSize(
                         animationSpec = sizeSpring,
                         alignment = Alignment.BottomCenter,
                     ),
+                )
+                .liquidGlass(
+                    shape = shape,
+                    variant = if (isActive) LiquidGlassVariant.REGULAR else LiquidGlassVariant.TINTED,
+                    tintColor = MaterialTheme.colorScheme.primary,
+                    interactionSource = if (!isActive) collapsedInteraction else null,
+                    elevation = shadowElevation,
                 ),
-            shape = RoundedCornerShape(cornerRadius),
-            color = containerColor,
-            shadowElevation = shadowElevation,
-            tonalElevation = 0.dp,
         ) {
             AnimatedContent(
                 targetState = isActive,
@@ -171,17 +183,18 @@ fun MorphingMiniRecorder(
                 label = "morphing_mini_recorder_content",
             ) { expanded ->
                 if (!expanded) {
-                    Surface(
-                        onClick = {
-                            haptics.primaryAction()
-                            onStartRecording()
-                        },
-                        color = Color.Transparent,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                        shape = RoundedCornerShape(cornerRadius),
-                        shadowElevation = 0.dp,
-                        tonalElevation = 0.dp,
-                        modifier = Modifier.defaultMinSize(minHeight = 56.dp),
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 56.dp)
+                            .clickable(
+                                role = Role.Button,
+                                interactionSource = collapsedInteraction,
+                                indication = null,
+                            ) {
+                                haptics.primaryAction()
+                                onStartRecording()
+                            },
+                        contentAlignment = Alignment.Center,
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 28.dp, vertical = 16.dp),
@@ -191,11 +204,13 @@ fun MorphingMiniRecorder(
                             Icon(
                                 imageVector = Icons.Rounded.Mic,
                                 contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
                                 modifier = Modifier.size(22.dp),
                             )
                             Text(
                                 text = "Record",
                                 style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 0.2.sp),
+                                color = MaterialTheme.colorScheme.onPrimary,
                                 maxLines = 1,
                             )
                         }
@@ -450,7 +465,7 @@ private fun ExpandedMiniRecorderContent(
                             )
                         }
                     }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    LiquidGlassHairline()
                     DropdownMenuItem(
                         text = { Text("All languages…", style = MaterialTheme.typography.bodyMedium) },
                         leadingIcon = {
@@ -489,6 +504,12 @@ private fun ExpandedMiniRecorderContent(
         )
 
         // Bottom transport row with 48dp minimum touch targets
+        val isDark = LocalIsDarkTheme.current
+        val neutralControlFill = if (isDark) {
+            Color.White.copy(alpha = 0.11f)
+        } else {
+            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
+        }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -501,7 +522,7 @@ private fun ExpandedMiniRecorderContent(
                 enabled = !isSaving,
                 modifier = Modifier.size(48.dp),
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                color = neutralControlFill,
                 shadowElevation = 0.dp,
                 tonalElevation = 0.dp,
             ) {
@@ -509,7 +530,7 @@ private fun ExpandedMiniRecorderContent(
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = "Discard recording",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = MaterialTheme.colorScheme.error,
                         modifier = Modifier.size(22.dp),
                     )
                 }
@@ -520,8 +541,8 @@ private fun ExpandedMiniRecorderContent(
                 enabled = !isSaving,
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                color = neutralControlFill,
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 shadowElevation = 0.dp,
                 tonalElevation = 0.dp,
             ) {

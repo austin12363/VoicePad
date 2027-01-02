@@ -86,6 +86,7 @@ class UserPreferencesRepository(
                 themeMode = themeMode,
                 useDynamicColor = prefs[Keys.USE_DYNAMIC_COLOR] ?: true,
                 useAmoledDark = prefs[Keys.USE_AMOLED_DARK] ?: false,
+                reduceTransparency = prefs[Keys.REDUCE_TRANSPARENCY] ?: false,
                 audioCodec = codec,
                 audioBitrateKbps = bitrateKbps,
                 audioEncodingOptions = encodingOptions,
@@ -120,6 +121,10 @@ class UserPreferencesRepository(
 
     suspend fun setUseAmoledDark(enabled: Boolean) {
         dataStore.edit { it[Keys.USE_AMOLED_DARK] = enabled }
+    }
+
+    suspend fun setReduceTransparency(enabled: Boolean) {
+        dataStore.edit { it[Keys.REDUCE_TRANSPARENCY] = enabled }
     }
 
     suspend fun setAudioCodec(
@@ -263,6 +268,7 @@ class UserPreferencesRepository(
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
         val USE_AMOLED_DARK = booleanPreferencesKey("use_amoled_dark")
+        val REDUCE_TRANSPARENCY = booleanPreferencesKey("reduce_transparency")
         val AUDIO_CODEC = stringPreferencesKey("audio_codec")
         val AUDIO_BITRATE_KBPS = intPreferencesKey("audio_bitrate_kbps")
         val AUDIO_BITRATE_MODE = stringPreferencesKey("audio_bitrate_mode")

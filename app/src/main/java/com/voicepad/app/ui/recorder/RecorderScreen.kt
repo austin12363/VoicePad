@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -91,6 +92,13 @@ import com.voicepad.app.audio.RecorderPhase
 import com.voicepad.app.data.prefs.UserPreferencesRepository
 import com.voicepad.app.model.WhisperLanguages
 import com.voicepad.app.ui.components.LanguageSelectorBottomSheet
+import com.voicepad.app.ui.components.LiquidGlassBackdropContainer
+import com.voicepad.app.ui.components.LiquidGlassCapsuleBar
+import com.voicepad.app.ui.components.LiquidGlassHairline
+import com.voicepad.app.ui.components.LiquidGlassIconButton
+import com.voicepad.app.ui.components.LiquidGlassPill
+import com.voicepad.app.ui.components.LiquidGlassVariant
+import com.voicepad.app.ui.components.LiquidSegmentedControl
 import com.voicepad.app.ui.components.LiveWaveformVisualizer
 import com.voicepad.app.ui.components.MorphingRecordButton
 import com.voicepad.app.ui.components.SHARED_RECORDER_DOT
@@ -101,6 +109,7 @@ import com.voicepad.app.ui.components.VoicePadPredictiveBackHandler
 import com.voicepad.app.ui.components.predictiveBackBlockedResistance
 import com.voicepad.app.ui.components.rememberPredictiveBackState
 import com.voicepad.app.ui.components.rememberVoicePadHaptics
+import com.voicepad.app.ui.theme.LocalIsDarkTheme
 import com.voicepad.app.ui.theme.LocalReducedMotion
 import com.voicepad.app.ui.theme.VoicePadTabularStyles
 import com.voicepad.app.util.formatTimerTenths
@@ -223,42 +232,149 @@ fun RecorderScreen(
             Modifier
         }
 
-    Scaffold(
+    val isDark = LocalIsDarkTheme.current
+    val secondaryDockFill = if (isDark) {
+        Color.White.copy(alpha = 0.10f)
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+    }
+
+    LiquidGlassBackdropContainer(
         modifier = modifier
             .fillMaxSize()
             .then(sharedSurfaceModifier),
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .predictiveBackBlockedResistance(
-                    state = saveGuardBackState,
-                    maxResistanceDp = 10.dp,
-                ),
-        ) {
-            // Top bar: 48dp FilledTonal minimize/close + borderless tonal language popover pill
+        ambientTint = if (session.phase == RecorderPhase.RECORDING) {
+            MaterialTheme.colorScheme.error
+        } else {
+            MaterialTheme.colorScheme.primary
+        },
+        content = {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .predictiveBackBlockedResistance(
+                        state = saveGuardBackState,
+                        maxResistanceDp = 10.dp,
+                    ),
+            ) {
+                Spacer(modifier = Modifier.statusBarsPadding().height(72.dp))
+
+                AnimatedVisibility(
+                    visible = !hasMicPermission && session.phase == RecorderPhase.IDLE,
+                    enter = fadeIn(tween(if (reducedMotion) 0 else 180)),
+                    exit = fadeOut(tween(if (reducedMotion) 0 else 140)),
+                ) {
+                    PermissionNoticeBanner(
+                        permissionDenied = permissionDeniedOnce,
+                        onAction = {
+                            if (permissionDeniedOnce) {
+                                val intent = Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", context.packageName, null),
+                                )
+                                context.startActivity(intent)
+                            } else {
+                                micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = session.errorMessage != null,
+                    enter = fadeIn(tween(if (reducedMotion) 0 else 180)),
+                    exit = fadeOut(tween(if (reducedMotion) 0 else 140)),
+                ) {
+                    RecorderErrorBanner(
+                        message = session.errorMessage.orEmpty(),
+                        onDismiss = viewModel::clearError,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                    )
+                }
+
+                // Spacious centered studio stage
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 112.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    RecorderStatusCaption(
+                        phase = session.phase,
+                        isSaving = isSaving,
+                        dotModifier = sharedElementModifier(SHARED_RECORDER_DOT),
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = formatTimerTenths(session.elapsedMs),
+                        style = VoicePadTabularStyles.timerDisplay,
+                        color = if (session.phase == RecorderPhase.IDLE) {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        maxLines = 1,
+                        modifier = sharedElementModifier(SHARED_RECORDER_TIMER),
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text(
+                        text = "$channelLabel · ${displayedCodec.shortLabel} $displayedBitrate kbps",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+
+                    Spacer(modifier = Modifier.height(32.dp))
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(28.dp),
+                        color = if (isDark) {
+                            MaterialTheme.colorScheme.surfaceContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLowest
+                        },
+                        tonalElevation = 0.dp,
+                        shadowElevation = 0.dp,
+                    ) {
+                        LiveWaveformVisualizer(
+                            bars = session.liveWaveformBars,
+                            isRecording = session.phase == RecorderPhase.RECORDING,
+                            modifier = sharedElementModifier(SHARED_RECORDER_WAVEFORM)
+                                .fillMaxWidth()
+                                .height(188.dp)
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                        )
+                    }
+                }
+            }
+        },
+        overlay = {
+            // Top bar: Floating Liquid Glass minimize/close + language popover pill
             Row(
                 modifier = Modifier
+                    .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                FilledTonalIconButton(
+                LiquidGlassIconButton(
                     onClick = {
                         haptics.tap()
                         onMinimizeOrBack()
                     },
                     enabled = !isSaving,
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    modifier = Modifier.size(48.dp),
+                    contentDescription = if (isSessionActive) "Minimize to popup" else "Back",
                 ) {
                     Icon(
                         imageVector = if (isSessionActive) {
@@ -266,42 +382,33 @@ fun RecorderScreen(
                         } else {
                             Icons.Rounded.Close
                         },
-                        contentDescription = if (isSessionActive) "Minimize to popup" else "Back",
+                        contentDescription = null,
                     )
                 }
 
                 Box {
-                    Surface(
+                    LiquidGlassPill(
                         onClick = {
                             haptics.tap()
                             showLanguagePopover = true
                         },
                         enabled = !isSaving,
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shadowElevation = 0.dp,
-                        tonalElevation = 0.dp,
-                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = "${WhisperLanguages.badgeFor(selectedLanguage)} · $taskLabel",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "Change language or task",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
+                        Text(
+                            text = "${WhisperLanguages.badgeFor(selectedLanguage)} · $taskLabel",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(modifier = Modifier.size(4.dp))
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Change language or task",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
 
                     DropdownMenu(
@@ -310,7 +417,7 @@ fun RecorderScreen(
                         shape = RoundedCornerShape(24.dp),
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                         tonalElevation = 0.dp,
-                        shadowElevation = 4.dp,
+                        shadowElevation = 6.dp,
                     ) {
                         Column(
                             modifier = Modifier
@@ -321,7 +428,7 @@ fun RecorderScreen(
                             Text(
                                 text = "Language",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -354,40 +461,18 @@ fun RecorderScreen(
                                 }
                             }
 
-                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                val tasks = listOf(
+                            LiquidSegmentedControl(
+                                options = listOf(
                                     UserPreferencesRepository.TASK_TRANSCRIBE to "Transcribe",
                                     UserPreferencesRepository.TASK_TRANSLATE to "Translate",
-                                )
-                                tasks.forEachIndexed { idx, (taskCode, label) ->
-                                    SegmentedButton(
-                                        selected = selectedTask == taskCode,
-                                        onClick = {
-                                            haptics.tap()
-                                            viewModel.selectLanguageAndTask(selectedLanguage, taskCode)
-                                        },
-                                        shape = SegmentedButtonDefaults.itemShape(idx, tasks.size),
-                                        border = BorderStroke(0.dp, Color.Transparent),
-                                        icon = {},
-                                        colors = SegmentedButtonDefaults.colors(
-                                            activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                            activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            activeBorderColor = Color.Transparent,
-                                            inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                                            inactiveBorderColor = Color.Transparent,
-                                        ),
-                                        label = {
-                                            Text(
-                                                text = label,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                maxLines = 1,
-                                            )
-                                        },
-                                    )
-                                }
-                            }
+                                ),
+                                selected = selectedTask,
+                                onSelect = { taskCode ->
+                                    viewModel.selectLanguageAndTask(selectedLanguage, taskCode)
+                                },
+                            )
                         }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        LiquidGlassHairline()
                         DropdownMenuItem(
                             text = { Text("All 99+ languages…", style = MaterialTheme.typography.bodyMedium) },
                             leadingIcon = {
@@ -402,115 +487,22 @@ fun RecorderScreen(
                 }
             }
 
-            AnimatedVisibility(
-                visible = !hasMicPermission && session.phase == RecorderPhase.IDLE,
-                enter = fadeIn(tween(if (reducedMotion) 0 else 180)),
-                exit = fadeOut(tween(if (reducedMotion) 0 else 140)),
-            ) {
-                PermissionNoticeBanner(
-                    permissionDenied = permissionDeniedOnce,
-                    onAction = {
-                        if (permissionDeniedOnce) {
-                            val intent = Intent(
-                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.fromParts("package", context.packageName, null),
-                            )
-                            context.startActivity(intent)
-                        } else {
-                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    },
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                )
-            }
-
-            AnimatedVisibility(
-                visible = session.errorMessage != null,
-                enter = fadeIn(tween(if (reducedMotion) 0 else 180)),
-                exit = fadeOut(tween(if (reducedMotion) 0 else 140)),
-            ) {
-                RecorderErrorBanner(
-                    message = session.errorMessage.orEmpty(),
-                    onDismiss = viewModel::clearError,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                )
-            }
-
-            // Spacious centered studio stage
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                RecorderStatusCaption(
-                    phase = session.phase,
-                    isSaving = isSaving,
-                    dotModifier = sharedElementModifier(SHARED_RECORDER_DOT),
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Text(
-                    text = formatTimerTenths(session.elapsedMs),
-                    style = VoicePadTabularStyles.timerDisplay,
-                    color = if (session.phase == RecorderPhase.IDLE) {
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                    maxLines = 1,
-                    modifier = sharedElementModifier(SHARED_RECORDER_TIMER),
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Text(
-                    text = "$channelLabel · ${displayedCodec.shortLabel} $displayedBitrate kbps",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                )
-
-                Spacer(modifier = Modifier.height(32.dp))
-
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(28.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    tonalElevation = 0.dp,
-                    shadowElevation = 0.dp,
-                ) {
-                    LiveWaveformVisualizer(
-                        bars = session.liveWaveformBars,
-                        isRecording = session.phase == RecorderPhase.RECORDING,
-                        modifier = sharedElementModifier(SHARED_RECORDER_WAVEFORM)
-                            .fillMaxWidth()
-                            .height(188.dp)
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                    )
-                }
-            }
-
-            // Borderless floating capsule transport dock
+            // Floating Liquid Glass transport capsule dock
             Box(
                 modifier = Modifier
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(horizontal = 24.dp)
                     .padding(bottom = 20.dp, top = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Surface(
+                LiquidGlassCapsuleBar(
                     shape = RoundedCornerShape(42.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    shadowElevation = 4.dp,
-                    tonalElevation = 0.dp,
+                    elevation = 8.dp,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
@@ -523,11 +515,7 @@ fun RecorderScreen(
                             enabled = discardEnabled,
                             modifier = Modifier.size(56.dp),
                             shape = CircleShape,
-                            color = if (discardEnabled) {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.45f)
-                            },
+                            color = if (discardEnabled) secondaryDockFill else secondaryDockFill.copy(alpha = 0.4f),
                             shadowElevation = 0.dp,
                             tonalElevation = 0.dp,
                         ) {
@@ -569,9 +557,9 @@ fun RecorderScreen(
                             modifier = Modifier.defaultMinSize(minWidth = 56.dp, minHeight = 56.dp),
                             shape = CircleShape,
                             color = if (saveEnabled) {
-                                MaterialTheme.colorScheme.primaryContainer
+                                MaterialTheme.colorScheme.primary
                             } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.45f)
+                                secondaryDockFill.copy(alpha = 0.4f)
                             },
                             shadowElevation = 0.dp,
                             tonalElevation = 0.dp,
@@ -585,14 +573,14 @@ fun RecorderScreen(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(18.dp),
                                         strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = MaterialTheme.colorScheme.onPrimary,
                                     )
                                 } else {
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
                                         contentDescription = "Save recording",
                                         tint = if (saveEnabled) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                            MaterialTheme.colorScheme.onPrimary
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
                                         },
@@ -602,7 +590,7 @@ fun RecorderScreen(
                                         text = "Done",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = if (saveEnabled) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                            MaterialTheme.colorScheme.onPrimary
                                         } else {
                                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                                         },
@@ -614,8 +602,8 @@ fun RecorderScreen(
                     }
                 }
             }
-        }
-    }
+        },
+    )
 
     if (showLanguageSheet) {
         LanguageSelectorBottomSheet(

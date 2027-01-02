@@ -17,7 +17,7 @@ val rawVersionName = (findProperty("voicepadVersionName") as? String)
     ?.trim()
     ?.removePrefix("v")
     ?.takeIf { it.isNotEmpty() }
-    ?: "1.8.0"
+    ?: "1.9.0"
 
 fun parseVersionCode(versionName: String): Int {
     val core = versionName.substringBefore("-").substringBefore("+")
@@ -130,6 +130,7 @@ kotlin {
             "-opt-in=androidx.compose.material3.ExperimentalMaterial3Api",
             "-opt-in=androidx.compose.material3.ExperimentalMaterial3ExpressiveApi",
             "-opt-in=androidx.compose.animation.ExperimentalSharedTransitionApi",
+            "-opt-in=dev.chrisbanes.haze.ExperimentalHazeApi",
         )
     }
 }
@@ -684,6 +685,8 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons.extended)
+    implementation(libs.haze)
+    implementation(libs.haze.glass)
     debugImplementation(libs.androidx.compose.ui.tooling)
 
     implementation(libs.androidx.core.ktx)

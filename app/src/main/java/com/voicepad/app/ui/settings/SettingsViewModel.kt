@@ -225,6 +225,12 @@ class SettingsViewModel(
         }
     }
 
+    fun setReduceTransparency(enabled: Boolean) {
+        viewModelScope.launch {
+            userPreferencesRepository.setReduceTransparency(enabled)
+        }
+    }
+
     // Recording & Microphones
     fun refreshMicrophoneCapabilities() {
         onRefreshMicrophoneCapabilities()

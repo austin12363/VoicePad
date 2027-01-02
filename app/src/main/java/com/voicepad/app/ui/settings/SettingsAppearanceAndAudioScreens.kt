@@ -48,13 +48,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -65,7 +63,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.semantics
@@ -89,11 +90,17 @@ import com.voicepad.app.ui.components.ExpressiveSectionHeader
 import com.voicepad.app.ui.components.ExpressiveSlider
 import com.voicepad.app.ui.components.ExpressiveSwitchRow
 import com.voicepad.app.ui.components.ExpressiveTonalPill
+import com.voicepad.app.ui.components.LiquidGlassCapsuleBar
+import com.voicepad.app.ui.components.LiquidGlassVariant
+import com.voicepad.app.ui.components.LiquidSegmentedControl
+import com.voicepad.app.ui.components.LocalBackdropHazeState
 import com.voicepad.app.ui.components.rememberVoicePadHaptics
 import com.voicepad.app.ui.theme.LocalReducedMotion
 import com.voicepad.app.ui.theme.expressiveCardContainerColor
 import com.voicepad.app.util.VoicePadNotifications
 import com.voicepad.app.util.formatFileSize
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlin.math.roundToInt
 
 private val APPEARANCE_THEME_OPTIONS = listOf(
@@ -121,44 +128,61 @@ fun AppearanceSettingsScreen(
 
     SettingsScaffold(
         title = "Appearance",
-        subtitle = "Theme, pure black, and wallpaper color",
+        subtitle = "Theme, pure black, and Liquid Glass optics",
         onNavigateBack = onNavigateBack,
     ) {
-        // Live mini preview strip reflecting active palette tokens
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
+        // Live mini preview strip reflecting active palette & Liquid Glass material
+        val previewHaze = rememberHazeState()
+        val previewSurfaceColor = MaterialTheme.colorScheme.surfaceContainerLow
+        val previewPrimaryGlow = MaterialTheme.colorScheme.primary
+        val previewTertiaryGlow = MaterialTheme.colorScheme.tertiary
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp)),
         ) {
             Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .hazeSource(previewHaze)
+                    .background(previewSurfaceColor)
+                    .drawBehind {
+                        val maxDim = size.maxDimension.coerceAtLeast(1f)
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    previewPrimaryGlow.copy(alpha = 0.22f),
+                                    Color.Transparent,
+                                ),
+                                center = Offset(x = size.width * 0.88f, y = size.height * 0.16f),
+                                radius = maxDim * 0.50f,
+                            ),
+                        )
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    previewTertiaryGlow.copy(alpha = 0.16f),
+                                    Color.Transparent,
+                                ),
+                                center = Offset(x = size.width * 0.84f, y = size.height * 0.82f),
+                                radius = maxDim * 0.42f,
+                            ),
+                        )
+                    }
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 28.dp)
+                        .padding(end = 132.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
                         text = "Preview",
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    ExpressiveTonalPill(
-                        text = buildString {
-                            append(
-                                when (prefs.themeMode) {
-                                    ThemeMode.SYSTEM -> "System"
-                                    ThemeMode.LIGHT -> "Light"
-                                    ThemeMode.DARK -> "Dark"
-                                },
-                            )
-                            if (canEnableAmoled && prefs.useAmoledDark) append(" · AMOLED")
-                        },
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
 
@@ -223,6 +247,33 @@ fun AppearanceSettingsScreen(
                     }
                 }
             }
+
+            CompositionLocalProvider(LocalBackdropHazeState provides previewHaze) {
+                LiquidGlassCapsuleBar(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 14.dp, end = 16.dp),
+                    variant = LiquidGlassVariant.REGULAR,
+                    elevation = 2.dp,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = buildString {
+                            append(
+                                when (prefs.themeMode) {
+                                    ThemeMode.SYSTEM -> "System"
+                                    ThemeMode.LIGHT -> "Light"
+                                    ThemeMode.DARK -> "Dark"
+                                },
+                            )
+                            if (canEnableAmoled && prefs.useAmoledDark) append(" · AMOLED")
+                            if (prefs.reduceTransparency) append(" · Solid")
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -230,8 +281,8 @@ fun AppearanceSettingsScreen(
             ExpressiveGroupedColumn {
                 ExpressiveGroupItem(
                     position = 0,
-                    total = 3,
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+                    total = 4,
+                    contentPadding = PaddingValues(16.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -252,43 +303,16 @@ fun AppearanceSettingsScreen(
                             )
                         }
                     }
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        APPEARANCE_THEME_OPTIONS.forEachIndexed { index, (mode, label) ->
-                            SegmentedButton(
-                                selected = prefs.themeMode == mode,
-                                onClick = {
-                                    haptics.tap()
-                                    viewModel.setThemeMode(mode)
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(
-                                    index = index,
-                                    count = APPEARANCE_THEME_OPTIONS.size,
-                                ),
-                                border = BorderStroke(0.dp, Color.Transparent),
-                                colors = SegmentedButtonDefaults.colors(
-                                    activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                ),
-                                icon = {},
-                                label = {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                            )
-                        }
-                    }
+                    LiquidSegmentedControl(
+                        options = APPEARANCE_THEME_OPTIONS,
+                        selected = prefs.themeMode,
+                        onSelect = viewModel::setThemeMode,
+                    )
                 }
 
                 ExpressiveSwitchRow(
                     position = 1,
-                    total = 3,
+                    total = 4,
                     title = "AMOLED pure black",
                     subtitle = if (canEnableAmoled) {
                         "True #000000 surfaces on OLED displays in dark mode"
@@ -303,7 +327,7 @@ fun AppearanceSettingsScreen(
 
                 ExpressiveSwitchRow(
                     position = 2,
-                    total = 3,
+                    total = 4,
                     title = "Dynamic color",
                     subtitle = if (supportsDynamicColor) {
                         "Adapt accents from your Android wallpaper"
@@ -314,6 +338,16 @@ fun AppearanceSettingsScreen(
                     enabled = supportsDynamicColor,
                     icon = Icons.Rounded.AutoAwesome,
                     onCheckedChange = viewModel::setUseDynamicColor,
+                )
+
+                ExpressiveSwitchRow(
+                    position = 3,
+                    total = 4,
+                    title = "Reduce transparency",
+                    subtitle = "Use solid frosted surfaces on floating bars for higher legibility and battery savings",
+                    checked = prefs.reduceTransparency,
+                    icon = Icons.Rounded.Tune,
+                    onCheckedChange = viewModel::setReduceTransparency,
                 )
             }
         }
@@ -401,38 +435,11 @@ fun RecordingSettingsScreen(
                     total = 2,
                     contentPadding = PaddingValues(16.dp),
                 ) {
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        AUDIO_CODEC_OPTIONS.forEachIndexed { index, (codec, label) ->
-                            SegmentedButton(
-                                selected = activeCodec == codec,
-                                onClick = {
-                                    haptics.tap()
-                                    viewModel.setAudioCodec(codec)
-                                },
-                                shape = SegmentedButtonDefaults.itemShape(
-                                    index = index,
-                                    count = AUDIO_CODEC_OPTIONS.size,
-                                ),
-                                border = BorderStroke(0.dp, Color.Transparent),
-                                colors = SegmentedButtonDefaults.colors(
-                                    activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                ),
-                                icon = {},
-                                label = {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                            )
-                        }
-                    }
+                    LiquidSegmentedControl(
+                        options = AUDIO_CODEC_OPTIONS,
+                        selected = activeCodec,
+                        onSelect = viewModel::setAudioCodec,
+                    )
 
                     Spacer(modifier = Modifier.height(8.dp))
 
@@ -719,39 +726,11 @@ fun RecordingSettingsScreen(
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
-                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                    val modes = AudioBitrateMode.entries
-                                    modes.forEachIndexed { index, mode ->
-                                        SegmentedButton(
-                                            selected = encodingOptions.bitrateMode == mode,
-                                            onClick = {
-                                                haptics.tap()
-                                                viewModel.setAudioBitrateMode(mode)
-                                            },
-                                            shape = SegmentedButtonDefaults.itemShape(
-                                                index = index,
-                                                count = modes.size,
-                                            ),
-                                            border = BorderStroke(0.dp, Color.Transparent),
-                                            colors = SegmentedButtonDefaults.colors(
-                                                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                                activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                                inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            ),
-                                            icon = {},
-                                            label = {
-                                                Text(
-                                                    text = mode.displayName,
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            },
-                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                                        )
-                                    }
-                                }
+                                LiquidSegmentedControl(
+                                    options = AudioBitrateMode.entries.map { it to it.displayName },
+                                    selected = encodingOptions.bitrateMode,
+                                    onSelect = viewModel::setAudioBitrateMode,
+                                )
                                 Text(
                                     text = encodingOptions.bitrateMode.description,
                                     style = MaterialTheme.typography.bodySmall,
@@ -774,39 +753,11 @@ fun RecordingSettingsScreen(
                                         style = MaterialTheme.typography.titleSmall,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
-                                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                        val efforts = AudioEncodingEffort.entries
-                                        efforts.forEachIndexed { index, effort ->
-                                            SegmentedButton(
-                                                selected = encodingOptions.effort == effort,
-                                                onClick = {
-                                                    haptics.tap()
-                                                    viewModel.setAudioEncodingEffort(effort)
-                                                },
-                                                shape = SegmentedButtonDefaults.itemShape(
-                                                    index = index,
-                                                    count = efforts.size,
-                                                ),
-                                                border = BorderStroke(0.dp, Color.Transparent),
-                                                colors = SegmentedButtonDefaults.colors(
-                                                    activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                                    activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                    inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                                    inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                ),
-                                                icon = {},
-                                                label = {
-                                                    Text(
-                                                        text = effort.displayName,
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                    )
-                                                },
-                                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                                            )
-                                        }
-                                    }
+                                    LiquidSegmentedControl(
+                                        options = AudioEncodingEffort.entries.map { it to it.displayName },
+                                        selected = encodingOptions.effort,
+                                        onSelect = viewModel::setAudioEncodingEffort,
+                                    )
                                     Text(
                                         text = encodingOptions.effort.description,
                                         style = MaterialTheme.typography.bodySmall,
@@ -822,45 +773,16 @@ fun RecordingSettingsScreen(
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
-                                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                                    val rates = AudioSampleRateMode.entries
-                                    rates.forEachIndexed { index, mode ->
-                                        val selected = if (isBandwidthLockedForAac) {
-                                            mode == AudioSampleRateMode.FULL_48K
-                                        } else {
-                                            encodingOptions.sampleRateMode == mode
-                                        }
-                                        SegmentedButton(
-                                            selected = selected,
-                                            enabled = !isBandwidthLockedForAac,
-                                            onClick = {
-                                                haptics.tap()
-                                                viewModel.setAudioSampleRateMode(mode)
-                                            },
-                                            shape = SegmentedButtonDefaults.itemShape(
-                                                index = index,
-                                                count = rates.size,
-                                            ),
-                                            border = BorderStroke(0.dp, Color.Transparent),
-                                            colors = SegmentedButtonDefaults.colors(
-                                                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                                activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                                inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            ),
-                                            icon = {},
-                                            label = {
-                                                Text(
-                                                    text = mode.shortLabel,
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            },
-                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                                        )
-                                    }
-                                }
+                                LiquidSegmentedControl(
+                                    options = AudioSampleRateMode.entries.map { it to it.shortLabel },
+                                    selected = if (isBandwidthLockedForAac) {
+                                        AudioSampleRateMode.FULL_48K
+                                    } else {
+                                        encodingOptions.sampleRateMode
+                                    },
+                                    enabled = !isBandwidthLockedForAac,
+                                    onSelect = viewModel::setAudioSampleRateMode,
+                                )
                                 Text(
                                     text = if (isBandwidthLockedForAac) {
                                         "Locked to 48 kHz for ${encoderCaps.activeAacProfileLabel} low-bitrate & stereo compatibility."

@@ -4,6 +4,7 @@ import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -50,6 +52,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.voicepad.app.ui.theme.LocalIsDarkTheme
 import com.voicepad.app.ui.theme.expressiveCardContainerColor
 import com.voicepad.app.ui.theme.expressiveGroupedShape
 
@@ -107,7 +111,23 @@ fun rememberVoicePadHaptics(): VoicePadHaptics {
 }
 
 /**
- * Clean title-case Material 3 Expressive section header without monospace or uppercase noise.
+ * Quiet `0.5.dp` hairline separator aligned to Liquid Glass inset-grouped list rules.
+ */
+@Composable
+fun LiquidGlassHairline(
+    modifier: Modifier = Modifier,
+    startInset: Dp = 0.dp,
+) {
+    val isDark = LocalIsDarkTheme.current
+    HorizontalDivider(
+        modifier = modifier.padding(start = startInset),
+        thickness = 0.5.dp,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDark) 0.11f else 0.09f),
+    )
+}
+
+/**
+ * Quiet sentence-case section header reserving primary accent strictly for interactive actions.
  */
 @Composable
 fun ExpressiveSectionHeader(
@@ -118,14 +138,17 @@ fun ExpressiveSectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
@@ -138,23 +161,35 @@ fun ExpressiveSectionHeader(
 }
 
 /**
- * Vertical container for grouped Material 3 Expressive tonal cards with crisp `2.dp` gaps.
+ * Seamless inset-grouped opaque container with subtle outer hairline in dark/AMOLED mode.
  */
 @Composable
 fun ExpressiveGroupedColumn(
     modifier: Modifier = Modifier,
-    verticalGap: Dp = 2.dp,
+    verticalGap: Dp = 0.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val isDark = LocalIsDarkTheme.current
+    val shape = RoundedCornerShape(22.dp)
+    val outerModifier = if (isDark && verticalGap == 0.dp) {
+        modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .border(0.5.dp, Color.White.copy(alpha = 0.08f), shape)
+    } else {
+        modifier
+            .fillMaxWidth()
+            .let { if (verticalGap == 0.dp) it.clip(shape) else it }
+    }
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = outerModifier,
         verticalArrangement = Arrangement.spacedBy(verticalGap),
         content = content,
     )
 }
 
 /**
- * Borderless tonal card segment inside an [ExpressiveGroupedColumn].
+ * Opaque grouped card segment inside an [ExpressiveGroupedColumn] with optional `0.5.dp` inset hairline.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -165,6 +200,8 @@ fun ExpressiveGroupItem(
     containerColor: Color = expressiveCardContainerColor(),
     shape: Shape = expressiveGroupedShape(position = position, total = total),
     enabled: Boolean = true,
+    showDivider: Boolean = position < total - 1,
+    dividerStartInset: Dp = 16.dp,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(0.dp),
@@ -193,15 +230,22 @@ fun ExpressiveGroupItem(
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
     ) {
-        Column(
-            modifier = Modifier.padding(contentPadding),
-            content = content,
-        )
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(contentPadding),
+                content = content,
+            )
+            if (showDivider) {
+                LiquidGlassHairline(startInset = dividerStartInset)
+            }
+        }
     }
 }
 
 /**
- * Soft `40.dp` rounded-square leading icon badge for Settings rows and summary lists.
+ * Compact `36.dp` squircle leading icon container for inset-grouped Settings rows and summary lists.
  */
 @Composable
 fun ExpressiveIconContainer(
@@ -210,8 +254,8 @@ fun ExpressiveIconContainer(
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
     contentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
-    size: Dp = 40.dp,
-    cornerRadius: Dp = 14.dp,
+    size: Dp = 36.dp,
+    cornerRadius: Dp = 10.dp,
 ) {
     Box(
         modifier = modifier
@@ -224,7 +268,7 @@ fun ExpressiveIconContainer(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = contentColor,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(19.dp),
         )
     }
 }
@@ -283,8 +327,8 @@ fun ExpressiveTonalPill(
 }
 
 /**
- * Standard Settings navigation row with generous `68.dp` min height, leading icon badge,
- * dynamic summary text, optional tonal badge, and trailing chevron.
+ * Standard Settings navigation row with generous `60.dp` min height, compact squircle leading icon,
+ * dynamic summary text, optional badge, inset `0.5.dp` hairline, and trailing disclosure chevron.
  */
 @Composable
 fun ExpressiveNavRow(
@@ -305,10 +349,12 @@ fun ExpressiveNavRow(
     modifier: Modifier = Modifier,
 ) {
     val haptics = rememberVoicePadHaptics()
+    val dividerInset = if (icon != null) 66.dp else 16.dp
     ExpressiveGroupItem(
         position = position,
         total = total,
         enabled = enabled,
+        dividerStartInset = dividerInset,
         onClick = {
             haptics.tap()
             onClick()
@@ -318,7 +364,7 @@ fun ExpressiveNavRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 68.dp)
+                .defaultMinSize(minHeight = 60.dp)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -364,8 +410,8 @@ fun ExpressiveNavRow(
                 Icon(
                     imageVector = Icons.Rounded.ChevronRight,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier.size(22.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -373,7 +419,7 @@ fun ExpressiveNavRow(
 }
 
 /**
- * Full-row toggle item with `68.dp` minimum hit height and tactile haptic feedback.
+ * Full-row toggle item with `60.dp` minimum hit height, `0.5.dp` inset hairline, and tactile haptics.
  */
 @Composable
 fun ExpressiveSwitchRow(
@@ -391,6 +437,7 @@ fun ExpressiveSwitchRow(
 ) {
     val haptics = rememberVoicePadHaptics()
     val shape = expressiveGroupedShape(position = position, total = total)
+    val dividerInset = if (icon != null) 66.dp else 16.dp
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -407,55 +454,60 @@ fun ExpressiveSwitchRow(
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 68.dp)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            if (icon != null) {
-                ExpressiveIconContainer(
-                    icon = icon,
-                    containerColor = if (enabled && checked) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        iconContainerColor
-                    },
-                    contentColor = if (enabled && checked) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        iconTint
-                    },
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 60.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!subtitle.isNullOrBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
+                if (icon != null) {
+                    ExpressiveIconContainer(
+                        icon = icon,
+                        containerColor = if (enabled && checked) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            iconContainerColor
+                        },
+                        contentColor = if (enabled && checked) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            iconTint
+                        },
                     )
                 }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Switch(
+                    checked = checked,
+                    onCheckedChange = null,
+                    enabled = enabled,
+                )
             }
-            Switch(
-                checked = checked,
-                onCheckedChange = null,
-                enabled = enabled,
-            )
+            if (position < total - 1) {
+                LiquidGlassHairline(startInset = dividerInset)
+            }
         }
     }
 }

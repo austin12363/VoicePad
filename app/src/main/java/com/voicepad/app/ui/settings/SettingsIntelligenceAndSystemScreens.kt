@@ -102,6 +102,9 @@ import com.voicepad.app.ui.components.ExpressiveSwitchRow
 import com.voicepad.app.ui.components.ExpressiveTonalPill
 import com.voicepad.app.ui.components.LanguageBadge
 import com.voicepad.app.ui.components.LanguageSelectorBottomSheet
+import com.voicepad.app.ui.components.LiquidGlassHairline
+import com.voicepad.app.ui.components.LiquidGlassPill
+import com.voicepad.app.ui.components.LiquidGlassVariant
 import com.voicepad.app.ui.components.groupColorFor
 import com.voicepad.app.ui.components.groupIconFor
 import com.voicepad.app.ui.components.rememberVoicePadHaptics
@@ -712,10 +715,7 @@ fun SpeechModelsSettingsScreen(
                                 }
                             }
 
-                            HorizontalDivider(
-                                thickness = 1.dp,
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                            )
+                            LiquidGlassHairline()
 
                             Row(
                                 modifier = Modifier
@@ -1267,17 +1267,21 @@ fun GroupsSettingsScreen(
         subtitle = "Color-coded categories for recordings",
         onNavigateBack = onNavigateBack,
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            LiquidGlassPill(
                 onClick = {
                     haptics.tap()
                     showCreateDialog = true
                 },
-                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                text = { Text("New group") },
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                shape = CircleShape,
-            )
+                variant = LiquidGlassVariant.TINTED,
+                tintColor = MaterialTheme.colorScheme.primary,
+                elevation = 6.dp,
+                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp),
+                modifier = Modifier.defaultMinSize(minHeight = 56.dp),
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("New group", style = MaterialTheme.typography.labelLarge)
+            }
         },
     ) {
         if (uiState.groups.isEmpty()) {
@@ -1750,10 +1754,7 @@ private fun IntegrityReportPanel(
                         )
                     }
                     if (index < report.files.lastIndex) {
-                        HorizontalDivider(
-                            thickness = 1.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                        )
+                        LiquidGlassHairline()
                     }
                 }
             }

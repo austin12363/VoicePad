@@ -3,9 +3,12 @@ package com.voicepad.app.ui.detail
 import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,14 +25,18 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -82,6 +89,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -131,9 +139,16 @@ import com.voicepad.app.ui.components.GroupBadgePill
 import com.voicepad.app.ui.components.GroupPickerBottomSheet
 import com.voicepad.app.ui.components.LanguageBadge
 import com.voicepad.app.ui.components.LanguageSelectorBottomSheet
+import com.voicepad.app.ui.components.LiquidGlassBackdropContainer
+import com.voicepad.app.ui.components.LiquidGlassCapsuleBar
+import com.voicepad.app.ui.components.LiquidGlassHairline
+import com.voicepad.app.ui.components.LiquidGlassIconButton
+import com.voicepad.app.ui.components.LiquidGlassScrollEdge
+import com.voicepad.app.ui.components.LiquidGlassVariant
 import com.voicepad.app.ui.components.MiniWaveformPreview
 import com.voicepad.app.ui.components.TranscriptionStatusBadge
 import com.voicepad.app.ui.components.VoicePadPredictiveBackHandler
+import com.voicepad.app.ui.components.liquidGlass
 import com.voicepad.app.ui.components.predictiveBackDismissBar
 import com.voicepad.app.ui.components.predictiveBackSurface
 import com.voicepad.app.ui.components.rememberPredictiveBackState
@@ -278,99 +293,18 @@ fun DetailScreen(
         recording.status == TranscriptionStatus.COMPLETED &&
         (uiState.segments.isNotEmpty() || recording.fullTranscript.isNotBlank())
 
-    Scaffold(
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val scrollState = rememberScrollState()
+    val showCompactHeaderTitle by remember {
+        derivedStateOf { uiState.isEditingTranscript || scrollState.value > 120 }
+    }
+    val topBarClearance = statusBarTop + 68.dp
+    val bottomDockClearance = navBarBottom + 148.dp
+
+    LiquidGlassBackdropContainer(
         modifier = modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = if (uiState.isEditingTranscript) "Editing transcript" else "Transcript",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            haptics.tap()
-                            if (isEditingAny) {
-                                handleExitEditing()
-                            } else {
-                                onNavigateBack()
-                            }
-                        },
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (isEditingAny) {
-                                Icons.Rounded.Close
-                            } else {
-                                Icons.AutoMirrored.Rounded.ArrowBack
-                            },
-                            contentDescription = if (isEditingAny) "Cancel editing" else "Back",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                },
-                actions = {
-                    if (canEditTranscript) {
-                        IconButton(
-                            onClick = {
-                                haptics.tap()
-                                if (uiState.isEditingTranscript) {
-                                    viewModel.saveEditedTranscript()
-                                } else {
-                                    viewModel.startEditingTranscript()
-                                }
-                            },
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                imageVector = if (uiState.isEditingTranscript) Icons.Rounded.Check else Icons.Rounded.Edit,
-                                contentDescription = if (uiState.isEditingTranscript) "Save transcript" else "Edit transcript",
-                                tint = if (uiState.isEditingTranscript) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
-                    }
-                    if (recording != null) {
-                        IconButton(
-                            onClick = {
-                                haptics.reject()
-                                showDeleteDialog = true
-                            },
-                            modifier = Modifier.size(48.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Delete recording",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    actionIconContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-            )
-        },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = innerPadding.calculateTopPadding()),
-        ) {
+        content = {
             when {
                 uiState.isLoading -> {
                     Box(
@@ -388,7 +322,9 @@ fun DetailScreen(
                 recording == null -> {
                     NotFoundState(
                         onNavigateBack = onNavigateBack,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = topBarClearance),
                     )
                 }
 
@@ -408,8 +344,6 @@ fun DetailScreen(
                     val hasTranscriptText = recording.fullTranscript.isNotBlank() ||
                         uiState.segments.any { it.text.isNotBlank() }
 
-                    val scrollState = rememberScrollState()
-
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -421,8 +355,7 @@ fun DetailScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .widthIn(max = 640.dp)
-                                .navigationBarsPadding()
-                                .padding(top = 8.dp, bottom = 148.dp),
+                                .padding(top = topBarClearance + 8.dp, bottom = bottomDockClearance),
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 24.dp)) {
                                 TitleSection(
@@ -560,10 +493,7 @@ fun DetailScreen(
                             Column(modifier = Modifier.padding(horizontal = 24.dp)) {
                                 Spacer(modifier = Modifier.height(16.dp))
 
-                                HorizontalDivider(
-                                    thickness = 1.dp,
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                                )
+                                LiquidGlassHairline()
 
                                 if (showTranscriptSearch && hasTranscriptText && !uiState.isEditingTranscript) {
                                     Spacer(modifier = Modifier.height(14.dp))
@@ -680,67 +610,186 @@ fun DetailScreen(
                             }
                         }
                     }
+                }
+            }
+        },
+        overlay = {
+            // Top scroll edge dissolve beneath floating Liquid Glass navigation controls
+            LiquidGlassScrollEdge(
+                isTop = true,
+                height = statusBarTop + 76.dp,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
 
-                    // Soft background feathering beneath the floating playback bar
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .height(116.dp)
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.Transparent,
-                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                                        MaterialTheme.colorScheme.surface,
-                                    ),
-                                ),
-                            ),
+            // Floating Liquid Glass top bar: circular Back + fading title pill + Edit/Delete capsule
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                LiquidGlassIconButton(
+                    onClick = {
+                        haptics.tap()
+                        if (isEditingAny) {
+                            handleExitEditing()
+                        } else {
+                            onNavigateBack()
+                        }
+                    },
+                    contentDescription = if (isEditingAny) "Cancel editing" else "Back",
+                ) {
+                    Icon(
+                        imageVector = if (isEditingAny) {
+                            Icons.Rounded.Close
+                        } else {
+                            Icons.AutoMirrored.Rounded.ArrowBack
+                        },
+                        contentDescription = null,
                     )
+                }
 
-                    // Floating playback dock pinned cleanly above navigation bar
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                AnimatedVisibility(
+                    visible = showCompactHeaderTitle && recording != null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 10.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        LiquidGlassCapsuleBar(
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                        ) {
+                            Text(
+                                text = if (uiState.isEditingTranscript) {
+                                    "Editing transcript"
+                                } else {
+                                    recording?.title?.ifBlank { "Transcript" } ?: "Transcript"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
+                if (!(showCompactHeaderTitle && recording != null)) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+
+                if (canEditTranscript || recording != null) {
+                    LiquidGlassCapsuleBar(
+                        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
                     ) {
-                        val playbackError = uiState.playback.errorMessage
-                        if (playbackError != null) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                shadowElevation = 0.dp,
-                                tonalElevation = 0.dp,
+                        if (canEditTranscript) {
+                            IconButton(
+                                onClick = {
+                                    haptics.tap()
+                                    if (uiState.isEditingTranscript) {
+                                        viewModel.saveEditedTranscript()
+                                    } else {
+                                        viewModel.startEditingTranscript()
+                                    }
+                                },
+                                modifier = Modifier.size(48.dp),
                             ) {
-                                Text(
-                                    text = playbackError,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                Icon(
+                                    imageVector = if (uiState.isEditingTranscript) Icons.Rounded.Check else Icons.Rounded.Edit,
+                                    contentDescription = if (uiState.isEditingTranscript) "Save transcript" else "Edit transcript",
+                                    tint = if (uiState.isEditingTranscript) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
                                 )
                             }
                         }
-
-                        FloatingPlaybackBar(
-                            isPlaying = isCurrentlyPlaying,
-                            positionMs = displayedPositionMs,
-                            durationMs = displayedDurationMs,
-                            playbackSpeed = uiState.playback.playbackSpeed,
-                            onTogglePlayPause = viewModel::togglePlayPause,
-                            onSeekTo = viewModel::seekTo,
-                            onCycleSpeed = viewModel::cycleSpeed,
-                            enabled = isCurrentRecordingLoaded && uiState.playback.errorMessage == null,
-                            skipSilenceEnabled = uiState.playback.skipSilenceEnabled,
-                            onToggleSkipSilence = viewModel::toggleSkipSilence,
-                            modifier = Modifier.widthIn(max = 640.dp),
-                        )
+                        IconButton(
+                            onClick = {
+                                haptics.reject()
+                                showDeleteDialog = true
+                            },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Delete recording",
+                                tint = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
+                }
+            }
+
+            if (recording != null && !uiState.isLoading) {
+                val isCurrentRecordingLoaded =
+                    uiState.playback.loadedRecordingId == recording.id
+                val displayedPositionMs =
+                    if (isCurrentRecordingLoaded) uiState.playback.positionMs else 0L
+                val displayedDurationMs =
+                    if (isCurrentRecordingLoaded && uiState.playback.durationMs > 0L) {
+                        uiState.playback.durationMs
+                    } else {
+                        recording.durationMs
+                    }
+                val isCurrentlyPlaying =
+                    isCurrentRecordingLoaded && uiState.playback.isPlaying
+
+                // Soft scroll edge dissolve beneath the floating Liquid Glass playback dock
+                LiquidGlassScrollEdge(
+                    isTop = false,
+                    height = navBarBottom + 124.dp,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                )
+
+                // Floating playback dock pinned cleanly above navigation bar
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    val playbackError = uiState.playback.errorMessage
+                    if (playbackError != null) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shadowElevation = 0.dp,
+                            tonalElevation = 0.dp,
+                        ) {
+                            Text(
+                                text = playbackError,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+
+                    FloatingPlaybackBar(
+                        isPlaying = isCurrentlyPlaying,
+                        positionMs = displayedPositionMs,
+                        durationMs = displayedDurationMs,
+                        playbackSpeed = uiState.playback.playbackSpeed,
+                        onTogglePlayPause = viewModel::togglePlayPause,
+                        onSeekTo = viewModel::seekTo,
+                        onCycleSpeed = viewModel::cycleSpeed,
+                        enabled = isCurrentRecordingLoaded && uiState.playback.errorMessage == null,
+                        skipSilenceEnabled = uiState.playback.skipSilenceEnabled,
+                        onToggleSkipSilence = viewModel::toggleSkipSilence,
+                        modifier = Modifier.widthIn(max = 640.dp),
+                    )
                 }
             }
 
@@ -760,8 +809,8 @@ fun DetailScreen(
                     contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                 )
             }
-        }
-    }
+        },
+    )
 
     if (showDiscardEditsDialog) {
         AlertDialog(
@@ -1993,85 +2042,77 @@ private fun TranscriptSearchBar(
     onNextMatch: () -> Unit,
     onClose: () -> Unit,
 ) {
-    Surface(
+    LiquidGlassCapsuleBar(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
+        elevation = 4.dp,
+        contentPadding = PaddingValues(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Icon(
+            imageVector = Icons.Rounded.Search,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            placeholder = {
+                Text(
+                    text = "Find in transcript…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                )
+            },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.bodyMedium,
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = Color.Transparent,
+                unfocusedBorderColor = Color.Transparent,
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+            ),
+            modifier = Modifier.weight(1f),
+        )
+        if (query.isNotBlank()) {
+            Text(
+                text = if (matchCount == 0) "0" else "${currentMatchOrdinal + 1}/$matchCount",
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFeatureSettings = "tnum",
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+        IconButton(
+            onClick = onPreviousMatch,
+            enabled = matchCount > 1,
+            modifier = Modifier.size(48.dp),
         ) {
             Icon(
-                imageVector = Icons.Rounded.Search,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
+                imageVector = Icons.Rounded.KeyboardArrowUp,
+                contentDescription = "Previous match",
             )
-            Spacer(modifier = Modifier.width(8.dp))
-            OutlinedTextField(
-                value = query,
-                onValueChange = onQueryChange,
-                placeholder = {
-                    Text(
-                        text = "Find in transcript…",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    )
-                },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color.Transparent,
-                    unfocusedBorderColor = Color.Transparent,
-                    focusedContainerColor = Color.Transparent,
-                    unfocusedContainerColor = Color.Transparent,
-                ),
-                modifier = Modifier.weight(1f),
+        }
+        IconButton(
+            onClick = onNextMatch,
+            enabled = matchCount > 1,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowDown,
+                contentDescription = "Next match",
             )
-            if (query.isNotBlank()) {
-                Text(
-                    text = if (matchCount == 0) "0" else "${currentMatchOrdinal + 1}/$matchCount",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-            }
-            IconButton(
-                onClick = onPreviousMatch,
-                enabled = matchCount > 1,
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowUp,
-                    contentDescription = "Previous match",
-                )
-            }
-            IconButton(
-                onClick = onNextMatch,
-                enabled = matchCount > 1,
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.KeyboardArrowDown,
-                    contentDescription = "Next match",
-                )
-            }
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier.size(48.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "Close search",
-                )
-            }
+        }
+        IconButton(
+            onClick = onClose,
+            modifier = Modifier.size(48.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = "Close search",
+            )
         }
     }
 }

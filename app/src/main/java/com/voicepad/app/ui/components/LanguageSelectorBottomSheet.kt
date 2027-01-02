@@ -124,45 +124,14 @@ fun LanguageSelectorBottomSheet(
 
             if (showTaskToggle) {
                 Spacer(modifier = Modifier.height(14.dp))
-                SingleChoiceSegmentedButtonRow(
+                LiquidSegmentedControl(
+                    options = TASK_OPTIONS,
+                    selected = currentTask,
+                    onSelect = { taskValue -> currentTask = taskValue },
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 24.dp),
-                ) {
-                    TASK_OPTIONS.forEachIndexed { index, (taskValue, label) ->
-                        val selected = currentTask == taskValue
-                        SegmentedButton(
-                            selected = selected,
-                            onClick = {
-                                haptics.tap()
-                                currentTask = taskValue
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(
-                                index = index,
-                                count = TASK_OPTIONS.size,
-                            ),
-                            border = BorderStroke(0.dp, Color.Transparent),
-                            colors = SegmentedButtonDefaults.colors(
-                                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                activeBorderColor = Color.Transparent,
-                                inactiveContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                inactiveBorderColor = Color.Transparent,
-                            ),
-                            icon = {},
-                            label = {
-                                Text(
-                                    text = label,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            },
-                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-                        )
-                    }
-                }
+                )
             }
 
             Spacer(modifier = Modifier.height(14.dp))

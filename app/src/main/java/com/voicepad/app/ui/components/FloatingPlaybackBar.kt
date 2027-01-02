@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.voicepad.app.ui.theme.LocalIsDarkTheme
 import com.voicepad.app.ui.theme.LocalReducedMotion
 import com.voicepad.app.ui.theme.VoicePadTabularStyles
 import com.voicepad.app.util.formatDuration
@@ -85,11 +86,11 @@ fun FloatingPlaybackBar(
     }
     val displayedPositionMs = if (isDragging) dragPositionFloat.toLong() else clampedPositionMs
 
+    val isDark = LocalIsDarkTheme.current
     val buttonContainer by animateColorAsState(
         targetValue = when {
-            !enabled -> MaterialTheme.colorScheme.surfaceContainerHigh
-            isPlaying -> MaterialTheme.colorScheme.primary
-            else -> MaterialTheme.colorScheme.primaryContainer
+            !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+            else -> MaterialTheme.colorScheme.primary
         },
         animationSpec = if (reducedMotion) snap() else tween(durationMillis = 180),
         label = "playback_btn_fill",
@@ -97,19 +98,25 @@ fun FloatingPlaybackBar(
     val buttonContent by animateColorAsState(
         targetValue = when {
             !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-            isPlaying -> MaterialTheme.colorScheme.onPrimary
-            else -> MaterialTheme.colorScheme.onPrimaryContainer
+            else -> MaterialTheme.colorScheme.onPrimary
         },
         animationSpec = if (reducedMotion) snap() else tween(durationMillis = 180),
         label = "playback_btn_icon",
     )
+    val secondaryFill = if (isDark) {
+        androidx.compose.ui.graphics.Color.White.copy(alpha = 0.10f)
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+    }
 
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(32.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        shadowElevation = 4.dp,
-        tonalElevation = 0.dp,
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .liquidGlass(
+                shape = RoundedCornerShape(32.dp),
+                variant = LiquidGlassVariant.REGULAR,
+                elevation = 6.dp,
+            ),
     ) {
         Row(
             modifier = Modifier
@@ -174,7 +181,7 @@ fun FloatingPlaybackBar(
                     colors = SliderDefaults.colors(
                         thumbColor = MaterialTheme.colorScheme.primary,
                         activeTrackColor = MaterialTheme.colorScheme.primary,
-                        inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        inactiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f),
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -204,9 +211,9 @@ fun FloatingPlaybackBar(
                 Spacer(modifier = Modifier.width(8.dp))
                 val skipFill by animateColorAsState(
                     targetValue = if (skipSilenceEnabled && enabled) {
-                        MaterialTheme.colorScheme.secondaryContainer
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
                     } else {
-                        MaterialTheme.colorScheme.surfaceContainerLow
+                        secondaryFill
                     },
                     animationSpec = if (reducedMotion) snap() else tween(durationMillis = 160),
                     label = "skip_silence_fill",
@@ -214,8 +221,8 @@ fun FloatingPlaybackBar(
                 val skipTint by animateColorAsState(
                     targetValue = when {
                         !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                        skipSilenceEnabled -> MaterialTheme.colorScheme.onSecondaryContainer
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        skipSilenceEnabled -> MaterialTheme.colorScheme.onPrimaryContainer
+                        else -> MaterialTheme.colorScheme.onSurface
                     },
                     animationSpec = if (reducedMotion) snap() else tween(durationMillis = 160),
                     label = "skip_silence_tint",
@@ -257,7 +264,7 @@ fun FloatingPlaybackBar(
                 },
                 enabled = enabled,
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                color = secondaryFill,
                 shadowElevation = 0.dp,
                 tonalElevation = 0.dp,
                 modifier = Modifier.defaultMinSize(minWidth = 52.dp, minHeight = 48.dp),

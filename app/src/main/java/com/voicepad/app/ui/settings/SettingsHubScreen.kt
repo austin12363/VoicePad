@@ -2,15 +2,23 @@ package com.voicepad.app.ui.settings
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -23,19 +31,19 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -49,12 +57,16 @@ import com.voicepad.app.ui.components.ExpressiveIconContainer
 import com.voicepad.app.ui.components.ExpressiveNavRow
 import com.voicepad.app.ui.components.ExpressiveSectionHeader
 import com.voicepad.app.ui.components.ExpressiveTonalPill
+import com.voicepad.app.ui.components.LiquidGlassBackdropContainer
+import com.voicepad.app.ui.components.LiquidGlassCapsuleBar
+import com.voicepad.app.ui.components.LiquidGlassIconButton
+import com.voicepad.app.ui.components.LiquidGlassScrollEdge
 import com.voicepad.app.ui.components.rememberVoicePadHaptics
 import com.voicepad.app.update.UpdateUiState
 
 /**
- * Shared scaffold for Settings Hub and sub-screens using Material 3 1.5.0
- * `LargeFlexibleTopAppBar` with exit-until-collapsed scroll behavior.
+ * Shared scaffold for Settings Hub and sub-screens using a floating Liquid Glass top bar
+ * over an ambient backdrop container so scrolled grouped lists dissolve cleanly behind chrome.
  */
 @Composable
 internal fun SettingsScaffold(
@@ -65,69 +77,112 @@ internal fun SettingsScaffold(
     scrollable: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val haptics = rememberVoicePadHaptics()
+    val scrollState = rememberScrollState()
+    val showCompactTitle by remember(scrollable) {
+        derivedStateOf { scrollable && scrollState.value > 72 }
+    }
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
-        containerColor = MaterialTheme.colorScheme.surface,
-        floatingActionButton = floatingActionButton,
-        topBar = {
-            LargeFlexibleTopAppBar(
-                title = {
+    LiquidGlassBackdropContainer(
+        modifier = Modifier.fillMaxSize(),
+        content = {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .let { if (scrollable) it.verticalScroll(scrollState) else it }
+                    .padding(horizontal = 16.dp)
+                    .padding(
+                        top = statusBarTop + 72.dp,
+                        bottom = navBarBottom + 20.dp,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
                         text = title,
+                        style = MaterialTheme.typography.headlineLargeEmphasized,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                },
-                subtitle = subtitle?.let { sub ->
-                    {
+                    if (!subtitle.isNullOrBlank()) {
                         Text(
-                            text = sub,
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                content()
+            }
+        },
+        overlay = {
+            LiquidGlassScrollEdge(
+                isTop = true,
+                height = statusBarTop + 82.dp,
+                modifier = Modifier.align(Alignment.TopCenter),
+            )
+
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                LiquidGlassIconButton(
+                    onClick = {
+                        haptics.tap()
+                        onNavigateBack()
+                    },
+                    contentDescription = "Back",
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = null,
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = showCompactTitle,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                ) {
+                    LiquidGlassCapsuleBar(
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
+                    ) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            haptics.tap()
-                            onNavigateBack()
-                        },
-                        modifier = Modifier.size(48.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-                scrollBehavior = scrollBehavior,
-            )
-        },
-    ) { innerPadding ->
-        val baseModifier = Modifier
-            .fillMaxSize()
-            .padding(innerPadding)
-            .let { if (scrollable) it.verticalScroll(rememberScrollState()) else it }
-            .padding(horizontal = 16.dp)
+                }
+            }
 
-        Column(
-            modifier = baseModifier,
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-            content = content,
-        )
-    }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 16.dp, bottom = 16.dp),
+            ) {
+                floatingActionButton()
+            }
+        },
+    )
 }
 
 @Composable
@@ -158,6 +213,7 @@ fun SettingsHubScreen(
         )
         if (prefs.themeMode != ThemeMode.LIGHT && prefs.useAmoledDark) add("AMOLED")
         if (prefs.useDynamicColor) add("Dynamic color")
+        if (prefs.reduceTransparency) add("Reduced glass")
     }.joinToString(" · ")
 
     val recordingSummary = "${prefs.audioCodec.displayName} ${activeBitrate} kbps · ${if (stereoEnabled) "Stereo" else "Mono"}"

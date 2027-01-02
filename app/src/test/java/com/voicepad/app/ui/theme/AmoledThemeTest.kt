@@ -14,9 +14,9 @@ class AmoledThemeTest {
         assertEquals(Color.Black, amoled.surface)
         assertEquals(Color.Black, amoled.surfaceDim)
         assertEquals(Color.Black, amoled.surfaceContainerLowest)
-        assertEquals(Color(0xFF0E0E11), amoled.surfaceContainerLow)
-        assertEquals(Color(0xFF16161B), amoled.surfaceContainer)
-        assertEquals(Color(0xFF1F1F26), amoled.surfaceContainerHigh)
+        assertEquals(Color(0xFF0C0C10), amoled.surfaceContainerLow)
+        assertEquals(Color(0xFF141418), amoled.surfaceContainer)
+        assertEquals(Color(0xFF1E1E24), amoled.surfaceContainerHigh)
         assertEquals(Color(0xFF292932), amoled.surfaceContainerHighest)
 
         // Accent hues stay preserved across AMOLED mode.
